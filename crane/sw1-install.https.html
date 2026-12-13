@@ -14,14 +14,18 @@ promise_test(async t => {
   const registration = await sw1Register(t, "resources/sw1-install-rejects.js", { scope });
   const worker = registration.installing;
   // Install step 12: installFailed - redundant, and the registration it made
-  // is removed.
-  await new Promise(resolve => {
-    worker.addEventListener("statechange", () => { if (worker.state === "redundant") resolve(); });
+  // is removed. The installing attribute is already null when the statechange
+  // to "redundant" fires: Chrome, Firefox and Safari all clear it first (steps
+  // 12.1 and 12.2 the other way round; upstream
+  // register-same-scope-different-script-url.https.html "on redundant,
+  // installing should be null"). Read in the event, not after a 0 ms timer: a
+  // timer is no promise about a task queued from in-parallel steps (GH #419).
+  const installingAtRedundant = await new Promise(resolve => {
+    worker.addEventListener("statechange", () => {
+      if (worker.state === "redundant") resolve(registration.installing);
+    });
   });
-  // Install step 12.2's task (installing is null) follows 12.1's
-  // (statechange to redundant).
-  await new Promise(resolve => step_timeout(resolve, 0));
-  assert_equals(registration.installing, null);
+  assert_equals(installingAtRedundant, null);
   assert_equals(await navigator.serviceWorker.getRegistration(scope), undefined);
 }, "an install event whose waitUntil() promise rejects fails the installation");
 
