@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>document.cookie in a cross-site frame reads only SameSite=None cookies</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/common/get-host-info.sub.js"></script>
+<body>
+<script>
+// RFC 6265bis 5.8.2: a "non-HTTP" API's retrieval is "same-site" only if the
+// document's "site for cookies" (5.2.1) is same-site with the top-level origin -
+// the document and every ancestor's document same-site with the top-level
+// origin - and otherwise "cross-site", which (5.8.3) returns no cookie whose
+// same-site-flag is not "None". Chrome: cookie_util.cc
+// ComputeSameSiteContextForScriptGet. The cookies are seeded first-party, in a
+// top-level popup of the cross-site host; the frame reports both its request's
+// Cookie header (Fetch) and its document.cookie.
+const hosts = get_host_info();
+
+function messageFrom(source, accept) {
+  return new Promise(resolve => {
+    window.addEventListener('message', function listener(event) {
+      if (event.source !== source || !accept(event.data)) return;
+      window.removeEventListener('message', listener);
+      resolve(event.data);
+    });
+  });
+}
+
+promise_test(async t => {
+  const popup = window.open(hosts.HTTPS_NOTSAMESITE_ORIGIN + '/crane/ck-samesite-seed.https.html');
+  await messageFrom(popup, data => data === 'ck-ready');
+  t.add_cleanup(async () => {
+    const expired = messageFrom(popup, data => data === 'ck-expired');
+    popup.postMessage('ck-expire', hosts.HTTPS_NOTSAMESITE_ORIGIN);
+    await expired;
+    popup.close();
+  });
+
+  const frame = document.createElement('iframe');
+  t.add_cleanup(() => frame.remove());
+  frame.src = hosts.HTTPS_NOTSAMESITE_ORIGIN + '/cookies/resources/postToParent.py';
+  document.body.appendChild(frame);
+  const data = await messageFrom(frame.contentWindow, data => data && data.type === 'COOKIES');
+
+  // The frame's navigation request is cross-site: only SameSite=None.
+  assert_equals(data.ck_site_none, 'present', 'request: none');
+  for (const name of ['strict', 'lax', 'default'])
+    assert_equals(data['ck_site_' + name], undefined, 'request: ' + name);
+
+  // Its document.cookie is a cross-site retrieval too.
+  const dom = data.domcookies.split('; ');
+  assert_true(dom.includes('ck_site_none=present'), 'document.cookie: none in ' + data.domcookies);
+  for (const name of ['strict', 'lax', 'default'])
+    assert_false(dom.includes('ck_site_' + name + '=present'), 'document.cookie: ' + name + ' in ' + data.domcookies);
+}, 'document.cookie in a cross-site frame returns only SameSite=None cookies');
+</script>
+</body>

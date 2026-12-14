@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>document.cookie in a cross-site frame sets only SameSite=None cookies</title>
+<script src="/common/get-host-info.sub.js"></script>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/resources/testdriver.js"></script>
+<script src="/resources/testdriver-vendor.js"></script>
+<body>
+<script>
+// RFC 6265bis 5.7 step 18.1: a cookie whose same-site-flag is not "None"
+// (Strict, Lax, or Default when the attribute is absent), received from a
+// "non-HTTP" API called from a document whose "site for cookies" (5.2.1) is not
+// same-site with the top-level origin, is ignored. The cross-site frame is
+// upstream's own embed of
+// cookies/partitioned-cookies/partitioned-cookies-samesite-attribute.https.html,
+// whose subtest this reports.
+//
+// The order (GH #464): upstream's file fetches the frame's tests only after the
+// frame's load event, and nothing keeps its harness from completing first - its
+// top-level tests can all end before the frame loads, and then
+// fetch_tests_from_window() is a no-op and the frame's subtest is never reported
+// (Firefox's wpt.fyi history flips FAIL/MISSING on it). Here the frame's response
+// is held for a second (?pipe=trickle(d1)) behind a top-level test that ends long
+// before it, the order in which upstream's file loses the subtest, and the
+// harness waits for the frame (explicit_done) as upstream's would have to.
+setup({explicit_done: true});
+
+window.onload = async () => {
+  const iframe = document.createElement('iframe');
+  iframe.src = get_host_info().HTTPS_NOTSAMESITE_ORIGIN +
+    '/cookies/partitioned-cookies/resources/partitioned-cookies-samesite-attributes-embed.html?pipe=trickle(d1)';
+  const loaded = new Promise(resolve => iframe.onload = resolve);
+  document.body.appendChild(iframe);
+  await loaded;
+  fetch_tests_from_window(iframe.contentWindow);
+  done();
+};
+
+promise_test(async t => {
+  t.add_cleanup(test_driver.delete_all_cookies);
+  document.cookie = 'ck464_top=0; Secure; SameSite=Strict';
+  const cookie = await test_driver.get_named_cookie('ck464_top');
+  assert_equals(cookie['sameSite'], 'Strict');
+}, 'A top-level document sets a SameSite=Strict cookie');
+</script>
+</body>
