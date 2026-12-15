@@ -1,10 +1,20 @@
 <!DOCTYPE html>
 <title>importScripts() of 200 small scripts: a timing page</title>
+<meta name="timeout" content="long">
 <!-- A measurement page (lane workers4): a worker imports 200 small scripts,
      as data: URLs (the run dominates) and as same-origin http URLs (the
      fetch dominates), five times each, and logs the median milliseconds of
      each to the console. Its one subtest only checks that every script ran;
-     the timing is read from the runner's log ("wk4-import-200"). -->
+     the timing is read from the runner's log ("wk4-import-200").
+     Its 2,000 imports are linear work (lane count1, GH #463: the production
+     runner's user-space instructions at 500 and 2,000 imports of each kind,
+     server2, 2026-12-14 - 180,000 a data: import and 544,000 an http import,
+     the page's 2.90 G within 1% of their sum over a 2.15 G start-up), but its
+     1,000 synchronous http imports wait one at a time on the host's shared
+     `wpt serve`: about 0.7 s for the page at load 30, more than the 10 s
+     harness timeout once beside a full sweep's 32 runners (load 24-58). The
+     long timeout is the give-up limit, far past that; the page asserts no
+     time. -->
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <script>
