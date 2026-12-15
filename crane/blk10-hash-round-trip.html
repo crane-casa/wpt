@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>An "unrestricted" hash token keeps its text and its type through serialization</title>
+<link rel="help" href="https://drafts.csswg.org/css-syntax-3/#serialization">
+<link rel="help" href="https://drafts.csswg.org/selectors-4/#id-selectors">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<!--
+CSS Syntax 3 section 9: serialization must "round-trip" with parsing, and "a
+<hash-token> with the "unrestricted" type flag may not need as much escaping
+as the same token with the "id" type flag". Selectors 4: an <id-selector> is
+a <hash-token> whose value is an identifier, so #1 and #-2 are no selector.
+
+Expected values: Chrome 157 (headless), Firefox 161 (headless) and Safari 27.0
+gave every value below identically (lane blk10's probe, 2026-12-14; the page
+and the three results are in the lane's evidence, probe-hash-round-trip/).
+-->
+<style id="sheet">
+#target { --x: #1; }
+@supports selector(#1) { .a { color: red } }
+@supports (--y: #1) { .b { color: red } }
+#1 { color: red }
+#-2 { color: red }
+</style>
+<div id="target"></div>
+<div id="1"></div>
+<div id="-2"></div>
+<script>
+const sheet = document.getElementById("sheet").sheet;
+const target = document.getElementById("target");
+
+test(() => {
+  assert_equals(getComputedStyle(target).getPropertyValue("--x"), "#1");
+  assert_equals(sheet.cssRules[0].style.getPropertyValue("--x"), "#1");
+  assert_equals(sheet.cssRules[0].cssText, "#target { --x: #1; }");
+}, "a custom property's unrestricted hash serializes as written");
+
+test(() => {
+  assert_equals(sheet.cssRules[1].conditionText, "selector(#1)");
+  assert_equals(sheet.cssRules[2].conditionText, "(--y: #1)");
+}, "an @supports prelude's unrestricted hash serializes as written");
+
+test(() => {
+  assert_equals(sheet.cssRules.length, 3, "the rules #1 and #-2 are dropped");
+  assert_equals(getComputedStyle(document.getElementById("1")).color, "rgb(0, 0, 0)");
+  assert_equals(getComputedStyle(document.getElementById("-2")).color, "rgb(0, 0, 0)");
+}, "a style sheet's #1 and #-2 are no selectors");
+
+test(() => {
+  assert_false(CSS.supports("selector(#1)"));
+  assert_true(CSS.supports("--q", "#1"));
+}, "CSS.supports() reads #1 as no selector but a valid custom property value");
+
+test(() => {
+  const rule = sheet.cssRules[0];
+  rule.selectorText = "#1";
+  assert_equals(rule.selectorText, "#target", "#1 is ignored");
+  rule.selectorText = "#-2";
+  assert_equals(rule.selectorText, "#target", "#-2 is ignored");
+  rule.selectorText = "#a";
+  assert_equals(rule.selectorText, "#a");
+  rule.selectorText = "#target";
+}, "selectorText ignores #1 and #-2");
+
+test(() => {
+  assert_throws_dom("SyntaxError", () => sheet.insertRule("#1 { color: red }", 0));
+}, "insertRule('#1 { ... }') throws a SyntaxError");
+
+test(t => {
+  t.add_cleanup(() => { target.style.removeProperty("--z"); });
+  target.style.setProperty("--z", "#1");
+  assert_equals(target.style.getPropertyValue("--z"), "#1");
+  assert_equals(target.style.cssText, "--z: #1;");
+}, "an inline custom property's unrestricted hash serializes as written");
+</script>
