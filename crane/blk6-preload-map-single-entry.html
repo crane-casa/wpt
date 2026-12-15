@@ -16,7 +16,9 @@
 <link rel=stylesheet href="/resource-timing/resources/empty_style.css?blk6-head-sheet">
 <link rel=preload as=script href="/resource-timing/resources/empty_script.js?blk6-script-preload">
 <script src="/resource-timing/resources/empty_script.js?blk6-script-preload"></script>
-<link rel=preload as=style href="/resource-timing/resources/empty_style.css?blk6-unconsumed-preload">
+<!-- A preload nothing consumes. Its response is held for a second
+     (pipe=trickle(d1)), so it always completes after the load event. -->
+<link rel=preload as=style href="/resource-timing/resources/empty_style.css?pipe=trickle(d1)&blk6-unconsumed-preload">
 </head>
 <body>
 <script>
@@ -26,7 +28,7 @@
 document.head.innerHTML += "";
 document.head.innerHTML += "";
 
-const entriesFor = key => performance.getEntriesByType("resource").filter(e => e.name.endsWith("?" + key));
+const entriesFor = key => performance.getEntriesByType("resource").filter(e => new URL(e.name).searchParams.has(key));
 
 promise_test(async () => {
   await new Promise(resolve => window.addEventListener("load", resolve));
