@@ -1,0 +1,210 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>Requests from a frame under a cross-site ancestor are cross-site, even to its own site</title>
+<link rel="help" href="https://fetch.spec.whatwg.org/#determine-the-same-site-mode">
+<link rel="help" href="https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html#name-same-site-and-cross-site-re">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/common/get-host-info.sub.js"></script>
+<body>
+<script>
+// Fetch "determine the same-site mode" step 4: "If request's client's has
+// cross-site ancestor is true, then return "unset-or-less"" - RFC 6265bis
+// 5.2: the client's "site for cookies" (5.2.1) is then an opaque origin, so
+// none of its requests is same-site, not even one to its own site, and only
+// SameSite=None cookies go with it (zig-whatwg/crane#473). Chromium computes
+// a frame's SiteForCookies from the frame tree (render_frame_host_impl.cc
+// ComputeIsolationInfoInternal) and a null one is CROSS_SITE (cookie_util.cc
+// ComputeSameSiteContext). Every way a document makes a request is checked:
+// fetch() - what it sends and what its response stores - its frame's
+// navigation and reload, a dedicated worker's, a shared worker's and a
+// service worker's script and what each imports, and a WebSocket handshake. A frame in a same-site chain sends every kind, and a
+// top-level navigation (a popup the frame opens to its own site) keeps its
+// own rules: its site for cookies is its URL's, and a same-site initiator
+// makes it strictly same-site (Chromium's main-frame navigation).
+const hosts = get_host_info();
+const SAME = hosts.HTTPS_ORIGIN;
+const CROSS = hosts.HTTPS_NOTSAMESITE_ORIGIN;
+const ALL = ['ck_site_default', 'ck_site_lax', 'ck_site_none', 'ck_site_strict'];
+const NONE_ONLY = ['ck_site_none'];
+
+// The seeded cookies among `names`, sorted.
+function seeded(names) {
+  return names.filter(name => name.startsWith('ck_site_')).sort();
+}
+
+function messageWhere(accept) {
+  return new Promise(resolve => {
+    window.addEventListener('message', function listener(event) {
+      if (!accept(event)) return;
+      window.removeEventListener('message', listener);
+      resolve(event);
+    });
+  });
+}
+
+function addFrame(t, src, name) {
+  const frame = document.createElement('iframe');
+  t.add_cleanup(() => frame.remove());
+  if (name) frame.name = name;
+  frame.src = src;
+  document.body.appendChild(frame);
+  return frame;
+}
+
+function helper(origin, id, act, extra = '') {
+  return `${origin}/crane/ss473-frame.https.html?id=${id}&act=${act}${extra}`;
+}
+
+// The report of the ss473-frame whose id is `id`.
+async function reportOf(id) {
+  const event = await messageWhere(e => e.data && e.data.type === 'ss473' && e.data.id === id);
+  if (event.data.error) throw new Error(event.data.error);
+  return event.data;
+}
+
+// The cookie names a postToParent.py page in `frame` reported.
+async function postedFrom(frame) {
+  const event = await messageWhere(e => e.source === frame.contentWindow && e.data && e.data.type === 'COOKIES');
+  return Object.keys(event.data);
+}
+
+// The four SameSite kinds, first-party: this top-level document's site
+// here, and the cross-site host's in a popup of its own.
+const attributes = { strict: '; SameSite=Strict', lax: '; SameSite=Lax', default: '', none: '; SameSite=None' };
+function writeCookies(expire) {
+  for (const [name, extra] of Object.entries(attributes))
+    document.cookie = `ck_site_${name}=present; Path=/; Secure${extra}${expire ? '; Max-Age=0' : ''}`;
+}
+let seedPopup;
+promise_setup(async () => {
+  writeCookies(true);
+  writeCookies(false);
+  seedPopup = window.open(CROSS + '/crane/ck-samesite-seed.https.html');
+  await messageWhere(e => e.source === seedPopup && e.data === 'ck-ready');
+});
+
+let counter = 0;
+const nextId = () => 'r' + (++counter);
+
+// Requests made by a ss473-frame's `act` from `origin`.
+for (const [act, title] of [
+  ['fetch', 'fetch() to its own site'],
+  ['worker', "a dedicated worker's script"],
+  ['sharedworker', "a shared worker's script"],
+  ['serviceworker', "a service worker's script"],
+  ['websocket', 'a WebSocket handshake to its own site'],
+]) {
+  for (const [origin, expected, where] of [
+    [CROSS, NONE_ONLY, 'from a frame under a cross-site ancestor sends only SameSite=None cookies'],
+    [SAME, ALL, 'from a frame in a same-site chain sends every SameSite kind'],
+  ]) {
+    promise_test(async t => {
+      const id = nextId();
+      const got = reportOf(id);
+      addFrame(t, helper(origin, id, act));
+      const data = await got;
+      assert_array_equals(seeded(data.names), expected, title);
+      if ('imported' in data)
+        assert_array_equals(seeded(data.imported), expected, 'importScripts() from it');
+    }, `${title} ${where}`);
+  }
+}
+
+promise_test(async t => {
+  // RFC 7034's "multiple-nested scenario": every ancestor counts, not only
+  // the frame's parent.
+  const outer = nextId();
+  const inner = nextId();
+  const got = reportOf(inner);
+  addFrame(t, helper(CROSS, outer, 'nest', '&url=' + encodeURIComponent(helper(SAME, inner, 'fetch'))));
+  assert_array_equals(seeded((await got).names), NONE_ONLY);
+}, "fetch() from a frame same-site with the top, inside a cross-site frame, sends only SameSite=None cookies");
+
+for (const [origin, expected, where] of [
+  [CROSS, NONE_ONLY, 'under a cross-site ancestor sends only SameSite=None cookies'],
+  [SAME, ALL, 'in a same-site chain sends every SameSite kind'],
+]) {
+  promise_test(async t => {
+    const frame = addFrame(t, helper(origin, nextId(), 'navigate'));
+    assert_array_equals(seeded(await postedFrom(frame)), expected);
+  }, `a frame's navigation of itself to its own site ${where}`);
+
+  promise_test(async t => {
+    const frame = addFrame(t, origin + '/cookies/resources/postToParent.py');
+    await postedFrom(frame);
+    const reloaded = postedFrom(frame);
+    frame.contentWindow.postMessage('reload', '*');
+    assert_array_equals(seeded(await reloaded), expected);
+  }, `a frame's reload ${where}`);
+}
+
+// A frame navigated by ANOTHER frame, by its name: Chrome's site for cookies
+// is the navigated frame's parent chain's, the same-site check the URL's site
+// against it and against the initiator's (render_frame_host_impl.cc
+// ComputeIsolationInfoInternal starts a subframe navigation's walk at the
+// frame's parent; cookie_util.cc ComputeSameSiteContext). A Chrome 157 probe
+// (lane ss473, [ruling ss473-3]) sent no Strict cookie in the first case and
+// sent it in the second - where reading the initiator's own ancestors would
+// answer the other way round.
+function namedTarget(id) {
+  return `${SAME}/crane/ss473-cookie-script.py?label=${id}&html=1`;
+}
+
+promise_test(async t => {
+  // Top (same site) > a cross-site frame > F (same site, named); a sibling
+  // same-site frame of the top navigates F to the top's site.
+  const [ready, done, name] = [nextId(), nextId(), 'ss473-' + nextId()];
+  const loaded = reportOf(ready);
+  addFrame(t, helper(CROSS, nextId(), 'nest', `&name=${name}&url=` + encodeURIComponent(helper(SAME, ready, 'ready'))));
+  await loaded;
+  const got = reportOf(done);
+  addFrame(t, helper(SAME, nextId(), 'open', `&target=${name}&url=` + encodeURIComponent(namedTarget(done))));
+  assert_array_equals(seeded((await got).names), NONE_ONLY);
+}, "a sibling's navigation of a frame under a cross-site ancestor, by name, to the top's site sends only SameSite=None cookies");
+
+promise_test(async t => {
+  // Top (same site) > F (same site, named), and top > a cross-site frame > S
+  // (same site); S navigates F to the top's site.
+  const [ready, done, name] = [nextId(), nextId(), 'ss473-' + nextId()];
+  const loaded = reportOf(ready);
+  addFrame(t, helper(SAME, ready, 'ready'), name);
+  await loaded;
+  const got = reportOf(done);
+  addFrame(t, helper(CROSS, nextId(), 'nest', '&url=' + encodeURIComponent(
+    helper(SAME, nextId(), 'open', `&target=${name}&url=` + encodeURIComponent(namedTarget(done))))));
+  assert_array_equals(seeded((await got).names), ALL);
+}, "a navigation of a frame in a same-site chain, by name, from a frame under a cross-site ancestor, to the top's site sends every SameSite kind");
+
+// RFC 6265bis 5.7 step 18: a response to a request that is not same-site
+// may not create a cookie whose same-site-flag is not "None" (Fetch "parse
+// and store response Set-Cookie headers" step 5).
+for (const [origin, expected, where] of [
+  [CROSS, ['samesite_none'], 'under a cross-site ancestor stores only its SameSite=None cookie'],
+  [SAME, ['samesite_lax', 'samesite_none', 'samesite_strict', 'samesite_unspecified'], 'in a same-site chain stores every SameSite kind'],
+]) {
+  promise_test(async t => {
+    const id = nextId();
+    const got = reportOf(id);
+    addFrame(t, helper(origin, id, 'store', '&value=' + Math.random()));
+    assert_array_equals((await got).names.sort(), expected);
+  }, `a response to fetch() from a frame ${where}`);
+}
+
+promise_test(async t => {
+  const id = nextId();
+  const got = reportOf(id);
+  addFrame(t, helper(CROSS, id, 'popup'));
+  assert_array_equals(seeded((await got).names), ALL);
+}, 'a popup a frame under a cross-site ancestor opens to its own site is a top-level navigation: every SameSite kind');
+
+promise_test(async () => {
+  writeCookies(true);
+  const expired = messageWhere(e => e.source === seedPopup && e.data === 'ck-expired');
+  seedPopup.postMessage('ck-expire', CROSS);
+  await expired;
+  seedPopup.close();
+}, 'cleanup: the seeded cookies are expired');
+</script>
+</body>
