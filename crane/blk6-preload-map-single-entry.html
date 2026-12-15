@@ -16,8 +16,13 @@
 <link rel=stylesheet href="/resource-timing/resources/empty_style.css?blk6-head-sheet">
 <link rel=preload as=script href="/resource-timing/resources/empty_script.js?blk6-script-preload">
 <script src="/resource-timing/resources/empty_script.js?blk6-script-preload"></script>
-<!-- A preload nothing consumes. Its response is held for a second
-     (pipe=trickle(d1)), so it always completes after the load event. -->
+<!-- A preload nothing consumes. Nothing delays the load event for it (HTML
+     "link type preload": "A user agent must not delay the load event for this
+     link type"), and its Resource Timing entry is reported once its body has
+     arrived (HTML "preload" step 11.4). Its response is held for a second
+     (pipe=trickle(d1)) so that it always completes after the load event: the
+     entry is then not there at load in Chrome 157, Firefox 161 or Safari 27.0
+     (zig-whatwg/crane#478), and the test waits for it. -->
 <link rel=preload as=style href="/resource-timing/resources/empty_style.css?pipe=trickle(d1)&blk6-unconsumed-preload">
 </head>
 <body>
@@ -30,6 +35,18 @@ document.head.innerHTML += "";
 
 const entriesFor = key => performance.getEntriesByType("resource").filter(e => new URL(e.name).searchParams.has(key));
 
+// The unconsumed preload's entry, whenever it is reported: a buffered
+// observer sees one already in the buffer too. The harness timeout is the
+// only give-up.
+const unconsumedPreloadEntry = new Promise(resolve => {
+  new PerformanceObserver((list, observer) => {
+    if (list.getEntries().some(e => new URL(e.name).searchParams.has("blk6-unconsumed-preload"))) {
+      observer.disconnect();
+      resolve();
+    }
+  }).observe({type: "resource", buffered: true});
+});
+
 promise_test(async () => {
   await new Promise(resolve => window.addEventListener("load", resolve));
   const consumed = entriesFor("blk6-preload-consumed");
@@ -40,6 +57,8 @@ promise_test(async () => {
   const script = entriesFor("blk6-script-preload");
   assert_equals(script.length, 1, "one entry for a preload a parser-blocking script consumed");
   assert_equals(script[0].renderBlockingStatus, "blocking");
+  // Not read at load: nothing waits for an unconsumed preload.
+  await unconsumedPreloadEntry;
   assert_equals(entriesFor("blk6-unconsumed-preload").length >= 1, true, "an unconsumed preload is fetched");
 }, "preloads consumed once, and a loading document's re-created sheets, report one entry each");
 </script>
