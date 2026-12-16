@@ -1,6 +1,8 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Location.search uses query-state parsing and the relevant document encoding</title>
+<title>Location.search uses query-state parsing in UTF-8, whatever the document encoding</title>
+<!-- whatwg/html#8309 (UTF-8); the spec text regressed in 0a97a81da7 (whatwg/html#13448); Chrome, Firefox and Safari use UTF-8
+     (html/infrastructure/urls/resolving-urls/query-encoding/location.sub.html "location.search"); docs/deviations.md -->
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <body><script>
@@ -17,7 +19,7 @@ promise_test(async t => {
   pending = loaded();
   frame.contentWindow.location.search = " \u00df# ";
   await pending;
-  assert_equals(frame.contentWindow.location.search, "?%20%DF%23%20");
+  assert_equals(frame.contentWindow.location.search, "?%20%C3%9F%23%20");
   assert_equals(frame.contentWindow.location.hash, "#saved");
   pending = loaded();
   frame.contentWindow.location.search = "";
@@ -29,5 +31,5 @@ promise_test(async t => {
   await pending;
   assert_equals(frame.contentWindow.location.search, "");
   assert_true(frame.contentWindow.location.href.endsWith("?#saved"));
-}, "search uses target encoding, retains hash/spaces, and distinguishes null from empty query");
+}, "search encodes in UTF-8 in a windows-1252 target, retains hash/spaces, and distinguishes null from empty query");
 </script>
