@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>A navigation while a same-origin prefetch of its document is still arriving is answered from that prefetch</title>
+<!--
+  Crane test (lane hc1, GitHub #570): HTTP-network-or-cache fetch step 26
+  selects a response "as per HTTP Caching", which may collapse requests
+  (RFC 9111 section 4: "use a response that is stored or storable to satisfy
+  multiple requests"). A popup navigation to a document whose prefetch has
+  been sent - its body still trickling in - waits for that response instead
+  of asking the server again: the server sees one request. The deterministic
+  form of preload/prefetch-document.html's "same origin document prefetch
+  without 'as' should be consumed", whose popup can start before the
+  prefetch's body has ended: here the body is held back for seconds after
+  its first bytes, so the navigation starts in between. (Should a stalled
+  host start it later, the prefetch is stored by then and the count is 1
+  all the same: the test cannot fail for timing, only pass for it.)
+-->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/common/utils.js"></script>
+<script src="/common/dispatcher/dispatcher.js"></script>
+<body>
+<script>
+const resource = "/preload/resources/prefetch-info.py";
+
+// The requests the server recorded for `key` (prefetch-info.py's info mode,
+// on a URL without the pipe: answered at once).
+async function requestsFor(key) {
+  const response = await fetch(`${resource}?key=${key}&mode=info`);
+  return (await response.json()).length;
+}
+
+async function prefetchThenNavigate(t, pipe) {
+  const key = token();
+  const params = new URLSearchParams({
+    key,
+    "cache-control": "public, max-age=3600",
+    file: "prefetch-exec.html",
+    type: "text/html",
+    // wptserve's: the response's first bytes go at once, the rest after
+    // the delay - so the popup below starts while the body arrives.
+    pipe,
+  });
+  const href = `${resource}?${params}`;
+  const link = document.createElement("link");
+  link.rel = "prefetch";
+  link.href = href;
+  document.head.appendChild(link);
+  // The prefetch's request has reached the server (its body is held).
+  while (await requestsFor(key) === 0) {}
+  const popup = window.open(href);
+  t.add_cleanup(() => popup.close());
+  const remoteContext = new RemoteContext(key);
+  assert_equals(await remoteContext.execute_script(() => "OK"), "OK");
+  return requestsFor(key);
+}
+
+promise_test(async t => {
+  assert_equals(await prefetchThenNavigate(t, "trickle(32:d3)"), 1);
+}, "a popup navigation while the prefetch's body is half there is answered from it: one request");
+
+promise_test(async t => {
+  assert_equals(await prefetchThenNavigate(t, "trickle(d3)"), 1);
+}, "a popup navigation while the prefetch's response is held back is answered from it: one request");
+</script>
+</body>
