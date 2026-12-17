@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A page that keeps its dispatcher.js limiter full of slow polls</title>
+<!--
+  crane/net9-image-while-two-pages-poll.html frames two of these. Each one
+  runs 24 receive() loops on tokens nobody answers, as the opener of
+  html/cross-origin-embedder-policy/credentialless/fetch.https.window.js
+  does: dispatcher.js's limiter(6) keeps six of its polls asking for a
+  connection at every moment. Every dispatcher request it makes is answered
+  100 ms late (wptserve's trickle pipe). It tells its parent once 12 of its
+  polls have been answered, so its parent knows the polls are going.
+-->
+<script src="/common/utils.js"></script>
+<script src="/common/dispatcher/dispatcher.js"></script>
+<script>
+const real_fetch = self.fetch;
+let answered = 0;
+self.fetch = async (input, init) => {
+  const slow = typeof input === 'string' && input.includes(dispatcher_path);
+  const response = await real_fetch(slow ? input + '&pipe=trickle(d0.1)' : input, init);
+  if (slow && ++answered === 12) parent.postMessage({net9: 'polling'}, '*');
+  return response;
+};
+for (let i = 0; i < 24; i++) receive(token());
+</script>

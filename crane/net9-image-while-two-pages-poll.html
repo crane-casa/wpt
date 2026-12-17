@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>An image waits its turn while two same-host pages keep more urgent polls queued, but it is not starved</title>
+<link rel="help" href="https://fetch.spec.whatwg.org/#concept-connection-obtain">
+<!--
+  Every browser opens at most six HTTP/1.1 connections to a host and queues
+  the requests beyond them. Chromium's socket pool and Gecko's pending queue
+  hand a freed connection to the most urgent request, then the oldest
+  (TransportClientSocketPool::Group::InsertUnboundRequest; Gecko's
+  PendingTransactionQueue::InsertTransactionSorted), and neither ages a
+  request that waits. So a request waits for as long as a more urgent one
+  is queued whenever a connection frees.
+
+  Two frames of crane/resources/net9-slow-poller.html poll this page's host
+  the way a dispatcher.js page does: each runs 24 receive() loops through
+  dispatcher.js's limiter(6), every poll answered 100 ms late. Twelve polls
+  (fetch(): MEDIUM, RFC 9218 urgency 1) want the host's six connections, so
+  about six wait at any moment. An image (LOWEST, urgency 3) loaded now is
+  queued behind them, and under the most-urgent-first order it is never
+  handed a connection: the polls never stop. Crane hands the destination's
+  oldest waiter the next connection once six younger, more urgent waiters
+  have passed it (network_context.max_waiter_passes; GH #561), so the image
+  loads in a few turns of the six. A model of the six connections
+  (lane net9's slot_model.py) starved the image in 200 of 200 runs without
+  that bound, and so did Crane with the bound compiled out (5 of 5) and
+  Chrome 160 (its image request never ended in 100 s, 3 of 3): this file's
+  expected PASS is Crane's choice, and Chrome TIMEOUTs. Agents meet this
+  shape whenever several tabs poll one host.
+
+  The assertion is that the image loads at all, not how soon. Lane net9,
+  2026-12-17.
+-->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+function framePoller() {
+  const frame = document.createElement('iframe');
+  frame.src = 'resources/net9-slow-poller.html';
+  document.body.appendChild(frame);
+  return frame;
+}
+
+promise_test(async (t) => {
+  // Both frames report once 12 of their polls have been answered.
+  let polling = 0;
+  const bothPolling = new Promise((resolve) => {
+    window.addEventListener('message', (event) => {
+      if (event.data && event.data.net9 === 'polling' && ++polling === 2) resolve();
+    });
+  });
+  const frames = [framePoller(), framePoller()];
+  t.add_cleanup(() => frames.forEach((frame) => frame.remove()));
+  await bothPolling;
+
+  const image = new Image();
+  const loaded = new Promise((resolve, reject) => {
+    image.onload = resolve;
+    image.onerror = () => reject(new Error('the image failed to load'));
+  });
+  image.src = `/images/green.png?net9=${Math.random()}`;
+  await loaded;
+  assert_equals(image.naturalWidth > 0, true, 'the image decoded');
+}, 'an image to the host two pages keep polling is handed a connection');
+</script>
