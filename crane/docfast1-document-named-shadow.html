@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Document named properties shadow the Document's built-ins while they exist, and only then</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem">
+<link rel="help" href="https://webidl.spec.whatwg.org/#LegacyOverrideBuiltIns">
+<link rel="help" href="https://webidl.spec.whatwg.org/#dfn-named-property-visibility">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<div id="host"></div>
+<script>
+"use strict";
+// Lane docfast1 (GitHub #559): a read of a built-in - document.body,
+// document.getElementById - no longer runs Document's named interceptor; a
+// named item whose name a built-in has is an own property of the document
+// while the name is supported. These cases pin what HTML 3.1.7 and WebIDL's
+// [LegacyOverrideBuiltIns] say through every change of the named items.
+const host = document.getElementById("host");
+const realBody = document.body;
+function add(t, tag, attributes, parent = host) {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  parent.append(element);
+  t.add_cleanup(() => element.remove());
+  return element;
+}
+
+test(t => {
+  assert_equals(document.body, realBody, "before");
+  const img = add(t, "img", { name: "body" });
+  assert_equals(document.body, img, "an img named body shadows Document.prototype.body");
+  assert_true(Object.prototype.hasOwnProperty.call(document, "body"), "as an own property");
+  const desc = Object.getOwnPropertyDescriptor(document, "body");
+  assert_equals(desc.value, img, "its descriptor's value");
+  assert_true(desc.enumerable, "enumerable");
+  assert_true(desc.configurable, "configurable");
+  assert_true(Object.keys(document).includes("body"), "a key of the document");
+  img.setAttribute("name", "docfast1Other");
+  assert_equals(document.body, realBody, "renamed: the built-in again");
+  assert_false(Object.prototype.hasOwnProperty.call(document, "body"), "no own property left");
+  assert_equals(document.docfast1Other, img, "the new name is named");
+  img.setAttribute("name", "body");
+  assert_equals(document.body, img, "named body again");
+  img.remove();
+  assert_equals(document.body, realBody, "removed: the built-in");
+  assert_false(Object.prototype.hasOwnProperty.call(document, "body"));
+}, "A named item named like a Document attribute shadows it while it is in the tree");
+
+test(t => {
+  const form = add(t, "form", { name: "getElementById" });
+  assert_equals(document.getElementById, form, "a form named getElementById");
+  const img = add(t, "img", { name: "getElementById" });
+  const list = document.getElementById;
+  assert_true(list instanceof HTMLCollection, "two of them: a collection");
+  assert_array_equals([...list], [form, img]);
+  form.remove();
+  assert_equals(document.getElementById, img, "one left");
+  img.remove();
+  assert_equals(typeof document.getElementById, "function", "none left: the method");
+  assert_equals(document.getElementById("host"), host);
+}, "A named item named like a Document method shadows it, as one element or a collection");
+
+test(t => {
+  const object = add(t, "object", { id: "createElement" });
+  assert_equals(document.createElement, object, "an object element by its id");
+  object.removeAttribute("id");
+  assert_equals(typeof document.createElement, "function");
+  const img = add(t, "img", { id: "createComment" });
+  assert_equals(typeof document.createComment, "function", "an img by its id only with a name");
+  img.setAttribute("name", "docfast1Named");
+  assert_equals(document.createComment, img, "now it has one");
+  img.removeAttribute("name");
+  assert_equals(typeof document.createComment, "function", "and again not");
+}, "An object, and an img with a name, shadow by their id; an img without a name does not");
+
+test(t => {
+  const form = add(t, "form", { name: "docfast1Outer" });
+  const inner = add(t, "img", { name: "title" }, form);
+  assert_equals(document.title, inner, "nested in a form, an img named title");
+  form.remove();
+  assert_equals(typeof document.title, "string", "the form and its img removed together");
+}, "A named item inside another is named, and goes with its ancestor");
+
+test(t => {
+  const title = add(t, "img", { name: "title" });
+  const before = document.querySelector("title") ? document.querySelector("title").textContent : null;
+  t.add_cleanup(() => { if (before !== null) document.title = before; });
+  document.title = "docfast1 set";
+  assert_equals(document.title, title, "the read is still the img");
+  title.remove();
+  assert_equals(document.title, "docfast1 set", "the assignment ran Document.prototype.title's setter");
+}, "Assigning a shadowed attribute that has a setter runs the setter (WebIDL [[Set]] ignores named properties)");
+
+test(t => {
+  add(t, "img", { name: "forms" });
+  assert_throws_js(TypeError, () => { document.forms = 1; }, "strict mode: no setter, no own data property");
+  assert_true(document.forms instanceof HTMLImageElement);
+}, "Assigning a shadowed attribute that has no setter fails");
+
+test(t => {
+  const named = add(t, "form", { name: "docfast1Plain" });
+  const desc = Object.getOwnPropertyDescriptor(document, "docfast1Plain");
+  assert_equals(desc.value, named);
+  assert_false(desc.writable, "no named setter");
+  assert_true(desc.enumerable);
+  assert_true(desc.configurable);
+  assert_throws_js(TypeError, () => { delete document.docfast1Plain; }, "no named deleter: [[Delete]] is false");
+  assert_throws_js(TypeError, () => { Object.defineProperty(document, "docfast1Plain", { value: 1 }); }, "[[DefineOwnProperty]] is false");
+  assert_throws_js(TypeError, () => { document.docfast1Plain = 1; }, "[[Set]] is false");
+  assert_equals(document.docfast1Plain, named);
+}, "A named item no built-in shares a name with keeps WebIDL's [[GetOwnProperty]], [[Delete]], [[DefineOwnProperty]] and [[Set]]");
+
+test(t => {
+  document.docfast1Expando = 5;
+  t.add_cleanup(() => { delete document.docfast1Expando; });
+  const form = add(t, "form", { name: "docfast1Expando" });
+  assert_equals(document.docfast1Expando, 5, "an own property hides the named property");
+  delete document.docfast1Expando;
+  assert_equals(document.docfast1Expando, form, "once it is gone, the named property");
+}, "An expando made before the named item hides it until it is deleted");
+
+test(t => {
+  add(t, "form", { name: "location" });
+  assert_true(document.location instanceof Location, "[LegacyUnforgeable] location is never shadowed");
+  add(t, "img", { name: "constructor" });
+  add(t, "img", { name: "__proto__" });
+  assert_true(document.constructor instanceof HTMLImageElement, "constructor is shadowed");
+  assert_true(document.__proto__ instanceof HTMLImageElement, "__proto__ is shadowed");
+  assert_equals(Object.getPrototypeOf(document), HTMLDocument.prototype, "the prototype is unchanged");
+}, "location is not shadowed; constructor and __proto__ are");
+
+test(t => {
+  const iframe = add(t, "iframe", { name: "images" });
+  assert_equals(document.images, iframe.contentWindow, "an iframe alone: its WindowProxy");
+  iframe.remove();
+  assert_true(document.images instanceof HTMLCollection, "the built-in again");
+}, "An iframe named like a Document attribute shadows it with its window");
+
+test(() => {
+  const doc = document.implementation.createHTMLDocument("");
+  const realDocBody = doc.body;
+  const img = doc.createElement("img");
+  img.setAttribute("name", "body");
+  doc.body.append(img);
+  assert_equals(doc.body, img, "a document made by script");
+  img.remove();
+  assert_equals(doc.body, realDocBody);
+}, "A document made by script is shadowed as its wrapper's named items change");
+
+test(() => {
+  const doc = new DOMParser().parseFromString("<img name=title><form name=docfast1Parsed></form>", "text/html");
+  assert_true(doc.title instanceof HTMLImageElement, "named before the document was wrapped");
+  assert_true(doc.docfast1Parsed instanceof HTMLFormElement);
+  doc.querySelector("img").remove();
+  assert_equals(doc.title, "", "and unshadowed");
+}, "A parsed document's named items shadow from its first read");
+</script>

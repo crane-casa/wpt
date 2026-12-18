@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>document follows the Window's associated Document when a navigation replaces the initial about:blank in the same Window</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-document-2">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+"use strict";
+// Lane docfast1 (GitHub #556): each realm keeps its Window's `document` on its
+// global, as Blink's [CachedAccessor=kWindowDocument] and Gecko's
+// [StoreInSlot] do, so a read never runs the getter. HTML "create and
+// initialize a Document object" reuses the Window of an initial about:blank
+// document for a same-origin navigation and sets that Window's associated
+// Document to the new one: what the realm keeps must follow it.
+promise_test(async t => {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  t.add_cleanup(() => iframe.remove());
+  const win = iframe.contentWindow;
+  const blank = win.document;
+  assert_equals(blank, iframe.contentDocument, "the initial about:blank");
+  assert_equals(blank.URL, "about:blank");
+  const readInFrame = win.eval("() => document");
+  const readWindowDocument = win.eval("() => window.document");
+  assert_equals(readInFrame(), blank);
+  const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+  iframe.srcdoc = "<p id=docfast1-new>new";
+  await loaded;
+  assert_equals(iframe.contentWindow, win, "the same Window (same origin: reused)");
+  const current = iframe.contentDocument;
+  assert_not_equals(current, blank, "a new Document");
+  assert_equals(win.document, current, "window.document from outside");
+  assert_equals(readInFrame(), current, "document read by a function of the frame's realm");
+  assert_equals(readWindowDocument(), current, "window.document read in the frame's realm");
+  assert_equals(win.eval("document").getElementById("docfast1-new").textContent, "new");
+  assert_equals(Object.getOwnPropertyDescriptor(win, "document").get.call(win), current, "the getter agrees");
+}, "document is the new Document once a navigation replaced the initial about:blank in the same Window");
+
+promise_test(async t => {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  t.add_cleanup(() => iframe.remove());
+  const win = iframe.contentWindow;
+  const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+  iframe.srcdoc = "<p>one";
+  await loaded;
+  const first = win.document;
+  const readSelf = win.eval("() => [window, self, frames, globalThis]");
+  const readDocument = win.eval("() => document");
+  for (const value of readSelf()) assert_equals(value, win, "window, self and frames are the WindowProxy");
+  const again = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+  iframe.srcdoc = "<p>two";
+  await again;
+  assert_not_equals(iframe.contentWindow.document, first, "a new Document");
+  assert_equals(readSelf()[0], iframe.contentWindow, "the old realm's window is the same WindowProxy");
+  // The old realm's global object keeps its own Window's document: a
+  // function of that realm reads it contextually, and the frame's new
+  // Window reads its own.
+  assert_equals(readDocument(), first, "document read by a function of the navigated-away realm");
+  assert_equals(iframe.contentWindow.eval("document"), iframe.contentDocument, "document read in the new realm");
+}, "window, self and frames read the WindowProxy, which a later navigation hands on; document stays each realm's own");
+</script>
