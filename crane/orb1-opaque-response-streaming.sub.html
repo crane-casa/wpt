@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>Opaque-response blocking decides a body that is still arriving as early as its bytes allow</title>
+<!--
+  Crane test (lane orb1, GitHub #569; rulings orb1-17 and orb1-18): Fetch's
+  opaque-response-safelist check (whatwg/fetch#1755) sniffs a response's first
+  bytes and, for a response nothing earlier decided, parses its whole body as
+  a Script (step 15). Read as written, it waits for 8096 bytes and then for
+  the body's end - and a body that never ends is never answered:
+  fetch/api/abort/general.any.js's no-cors response is an endless run of dots,
+  one every 10 ms, and its fetch() never resolves where the whole body is
+  parsed (web-platform-tests/wpt#66863). Crane gives the same answers as
+  early as the bytes allow: the first bytes decide once they settle every
+  signature, and the body is parsed as it arrives - a syntax error blocks at
+  once, a Script is allowed at its end.
+-->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/common/utils.js"></script>
+<body>
+<script>
+setup({ allow_uncaught_exception: true });
+
+const crossOrigin = "http://{{domains[www1]}}:{{ports[http][0]}}";
+const endless = `${crossOrigin}/fetch/api/resources/infinite-slow-response.py`;
+const stashTake = `${crossOrigin}/fetch/api/resources/stash-take.py`;
+const slow = `${crossOrigin}/crane/resources/orb1-slow-text.py`;
+
+// fetch() of `url`, rejected after `ms`.
+function fetchWithin(url, init, ms) {
+  return Promise.race([
+    fetch(url, init),
+    new Promise((_, reject) => step_timeout(() => reject(new Error(`no response in ${ms} ms`)), ms)),
+  ]);
+}
+
+promise_test(async t => {
+  const stateKey = token();
+  const abortKey = token();
+  const response = await fetchWithin(`${endless}?stateKey=${stateKey}&abortKey=${abortKey}`, { mode: "no-cors" }, 5000);
+  // Blocked - the dots are no Script - and fetch() gets a null body.
+  assert_equals(response.type, "opaque");
+  // Blocking ended the transfer: the server sees its connection close.
+  const start = Date.now();
+  while (true) {
+    const state = await fetch(`${stashTake}?key=${stateKey}`).then(r => r.json());
+    if (state === "closed") break;
+    assert_less_than(Date.now() - start, 10000, "the endless response's connection closes");
+    await new Promise(resolve => step_timeout(resolve, 50));
+  }
+}, "A cross-origin no-cors fetch() of an endless text/plain body of dots resolves, and its transfer ends");
+
+promise_test(async t => {
+  const responses = await Promise.all(Array.from({ length: 20 }, () => {
+    const query = `stateKey=${token()}&abortKey=${token()}`;
+    return fetchWithin(`${endless}?${query}`, { mode: "no-cors" }, 15000);
+  }));
+  for (const response of responses) assert_equals(response.type, "opaque");
+}, "Twenty endless text/plain bodies fetched at once all resolve");
+
+function loadScript(url) {
+  return new Promise(resolve => {
+    const script = document.createElement("script");
+    script.src = url;
+    script.onload = () => resolve("load");
+    script.onerror = () => resolve("error");
+    document.body.appendChild(script);
+  });
+}
+
+promise_test(async t => {
+  window.orb1SlowScriptRan = undefined;
+  const id = Math.floor(Math.random() * 1e9);
+  const outcome = await loadScript(`${slow}?kind=script&size=300000&chunks=30&delay=40&id=${id}`);
+  assert_equals(outcome, "load");
+  assert_equals(window.orb1SlowScriptRan, id, "the whole script ran");
+}, "A large script served slowly as text/plain to a cross-origin no-cors <script> is allowed at its end, and runs whole");
+
+promise_test(async t => {
+  const outcome = await loadScript(`${slow}?kind=json&size=100000&chunks=20&delay=40`);
+  assert_equals(outcome, "error");
+}, "A JSON array served slowly as text/plain to a cross-origin no-cors <script> is blocked at its end");
+
+promise_test(async t => {
+  const ids = Array.from({ length: 8 }, (_, i) => 1000 + i);
+  const outcomes = await Promise.all(ids.map(id => loadScript(`${slow}?kind=script&size=60000&chunks=10&delay=50&id=${id}`)));
+  assert_array_equals(outcomes, ids.map(() => "load"));
+}, "Eight slow text/plain scripts at once - more than the streaming parses that run at a time - all load");
+</script>

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>Opaque-response blocking: a blocked cross-origin no-cors response is a network error and never cached; what ORB allows loads</title>
+<!--
+  Crane test (lane orb1, GitHub #569 and #562): Fetch's opaque-response-
+  safelist check (whatwg/fetch#1755, HTTP fetch step 4.4). A cross-origin
+  no-cors response that is not CSS, JavaScript, an image or media is blocked:
+  a network error for an element, a null body for fetch(). And it is never
+  stored in the HTTP cache - Chrome aborts it before its cache entry is
+  complete, Firefox dooms the entry - so the next request for it reaches the
+  server again: each block below is asked of the server twice, a response it
+  allows (cacheable the same way) once. Without ORB, the <script> of HTML
+  below loads (and throws a SyntaxError) and every second request is a cache
+  hit.
+-->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/common/utils.js"></script>
+<body>
+<script>
+setup({ allow_uncaught_exception: true });
+
+const same = "/preload/resources/prefetch-info.py";
+const cross = "http://{{domains[www1]}}:{{ports[http][0]}}/preload/resources/prefetch-info.py";
+const html = "<!DOCTYPE html><title>secret</title><p>not a script";
+
+// A URL of prefetch-info.py that counts its requests under a new key and
+// answers with `params` (type, content or file), cacheable for an hour.
+// prefetch-info.py sends `Access-Control-Allow-Origin: *` only when no cors
+// parameter is given: `cors: true` leaves it out of the URL.
+function counted(base, params) {
+  const key = token();
+  const { cors, ...rest } = params;
+  const query = new URLSearchParams({ key, "cache-control": "public, max-age=3600", ...rest });
+  if (!cors) query.set("cors", "false");
+  return { key, url: `${base}?${query}` };
+}
+
+// The requests the server recorded for `key`.
+async function requestsFor(key) {
+  const response = await fetch(`${same}?key=${key}&mode=info`);
+  return (await response.json()).length;
+}
+
+// Load `url` with a new `tag` element (src or href); "load" or "error".
+function load(tag, url, attributes = {}) {
+  return new Promise(resolve => {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    element.onload = () => { element.remove(); resolve("load"); };
+    element.onerror = () => { element.remove(); resolve("error"); };
+    element[tag === "link" ? "href" : "src"] = url;
+    document.head.appendChild(element);
+  });
+}
+
+promise_test(async () => {
+  const { key, url } = counted(cross, { type: "text/html", content: html });
+  assert_equals(await load("script", url), "error", "the first <script> is blocked");
+  assert_equals(await load("script", url), "error", "the second too");
+  assert_equals(await requestsFor(key), 2, "the blocked response was not cached");
+}, "A cross-origin no-cors <script> of HTML is a network error, and is not cached");
+
+promise_test(async () => {
+  const { key, url } = counted(cross, { type: "text/html", content: html });
+  assert_equals(await load("img", url), "error");
+  assert_equals(await load("img", url), "error");
+  assert_equals(await requestsFor(key), 2, "the blocked response was not cached");
+}, "A cross-origin no-cors <img> of HTML is a network error, and is not cached");
+
+promise_test(async () => {
+  const { key, url } = counted(cross, { type: "application/json", content: '{"secret": 1}' });
+  const first = await fetch(url, { mode: "no-cors" });
+  assert_equals(first.type, "opaque");
+  const second = await fetch(url, { mode: "no-cors" });
+  assert_equals(second.type, "opaque");
+  assert_equals(await requestsFor(key), 2, "the blocked response was not cached");
+}, "A blocked cross-origin no-cors fetch() resolves (with a null body), and is not cached");
+
+promise_test(async () => {
+  const { key, url } = counted(cross, { type: "text/html", content: html });
+  const source = `
+    const results = [];
+    for (let i = 0; i < 2; i++) {
+      try { importScripts(${JSON.stringify(url)}); results.push("loaded"); }
+      catch (e) { results.push(e.name); }
+    }
+    postMessage(results);`;
+  const worker = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+  const results = await new Promise(resolve => worker.onmessage = e => resolve(e.data));
+  worker.terminate();
+  assert_array_equals(results, ["NetworkError", "NetworkError"]);
+  assert_equals(await requestsFor(key), 2, "the blocked response was not cached");
+}, "A worker's cross-origin no-cors importScripts() of HTML is blocked, and is not cached");
+
+promise_test(async () => {
+  window.orb1Script = 0;
+  const { key, url } = counted(cross, { type: "text/javascript", content: "window.orb1Script++;" });
+  assert_equals(await load("script", url), "load");
+  assert_equals(await load("script", url), "load");
+  assert_equals(window.orb1Script, 2);
+  assert_equals(await requestsFor(key), 1, "the second load came from the cache");
+}, "A cross-origin no-cors JavaScript <script> loads, and is cached");
+
+promise_test(async () => {
+  window.orb1Plain = 0;
+  const { url } = counted(cross, { type: "text/plain", content: "window.orb1Plain++;" });
+  assert_equals(await load("script", url), "load");
+  assert_equals(window.orb1Plain, 1);
+}, "A cross-origin no-cors script served as text/plain parses as JavaScript, and loads");
+
+promise_test(async () => {
+  const { key, url } = counted(cross, { type: "text/css", content: "body { --orb1: 1; }" });
+  assert_equals(await load("link", url, { rel: "stylesheet" }), "load");
+  assert_equals(await load("link", url, { rel: "stylesheet" }), "load");
+  assert_equals(await requestsFor(key), 1);
+}, "A cross-origin no-cors style sheet loads, and is cached");
+
+promise_test(async () => {
+  const { key, url } = counted(cross, { type: "image/png", file: "green.png" });
+  assert_equals(await load("img", url), "load");
+  const again = counted(cross, { type: "text/html", file: "green.png" });
+  assert_equals(await load("img", again.url), "load", "an image labeled HTML sniffs as an image");
+  assert_equals(await requestsFor(key), 1);
+}, "A cross-origin no-cors image loads, mislabeled or not");
+
+// A URL like `counted`'s whose content is `bytes` (an array of byte values),
+// percent-encoded byte by byte so that wptserve answers those bytes.
+function countedBytes(base, type, bytes) {
+  const key = token();
+  const content = bytes.map(b => "%" + b.toString(16).padStart(2, "0")).join("");
+  const query = new URLSearchParams({ key, type, "cache-control": "public, max-age=3600", cors: "false" });
+  return { key, url: `${base}?${query}&content=${content}` };
+}
+
+const ascii = text => [...text].map(c => c.charCodeAt(0));
+// An ftyp box whose major brand is avif (Gecko's AVIF signature).
+const avif = [0, 0, 0, 0x1c, ...ascii("ftypavif"), 0, 0, 0, 0, ...ascii("avifmif1miaf")];
+// A JPEG XL codestream (FF 0A) and the JPEG XL container's signature box.
+const jxl = [0xff, 0x0a, 0xfa, 0x7f, 0x00, 0x10];
+const jxlContainer = [0, 0, 0, 0x0c, ...ascii("JXL "), 0x0d, 0x0a, 0x87, 0x0a];
+
+// Two no-cors fetches of a cacheable response: 1 request when ORB allowed
+// it (the second is a cache hit), 2 when it blocked it.
+async function requestsForTwoFetches({ key, url }) {
+  await fetch(url, { mode: "no-cors" });
+  await fetch(url, { mode: "no-cors" });
+  return requestsFor(key);
+}
+
+promise_test(async () => {
+  assert_equals(await requestsForTwoFetches(countedBytes(cross, "image/avif", avif)), 1, "AVIF");
+  assert_equals(await requestsForTwoFetches(countedBytes(cross, "image/jxl", jxl)), 1, "JPEG XL codestream");
+  assert_equals(await requestsForTwoFetches(countedBytes(cross, "image/jxl", jxlContainer)), 1, "JPEG XL container");
+}, "Cross-origin no-cors AVIF and JPEG XL sniff as images: allowed, and cached");
+
+promise_test(async () => {
+  assert_equals(await requestsForTwoFetches(counted(cross, { type: "image/avif", content: html })), 2, "HTML");
+  assert_equals(await requestsForTwoFetches(counted(cross, { type: "image/avif", content: '{"a": 1}' })), 2, "JSON");
+  const mp4 = [0, 0, 0, 0x18, ...ascii("ftypisom"), 0, 0, 0, 0, ...ascii("isomiso2")];
+  assert_equals(await requestsForTwoFetches(countedBytes(cross, "image/avif", mp4)), 2, "an ftyp box with no avif brand");
+}, "An HTML, JSON or non-AVIF body labeled image/avif is blocked, and not cached");
+
+// A <link rel=preload as=font> with no crossorigin attribute: a no-cors
+// font request. "load" or "error".
+function preloadFont(url) {
+  return load("link", url, { rel: "preload", as: "font" });
+}
+
+promise_test(async () => {
+  assert_equals(await preloadFont(counted(cross, { type: "font/ttf", file: "font.ttf" }).url), "load", "TrueType");
+  const woff2 = [...ascii("wOF2"), 0, 1, 0, 0, 0, 0, 4, 0];
+  assert_equals(await preloadFont(countedBytes(cross, "font/woff2", woff2).url), "load", "WOFF2");
+}, "A cross-origin no-cors font preload of real font bytes loads");
+
+promise_test(async () => {
+  assert_equals(await preloadFont(counted(cross, { type: "font/woff2", content: html }).url), "error", "HTML");
+  assert_equals(await preloadFont(counted(cross, { type: "font/woff2", content: '{"secret": 1}' }).url), "error", "JSON");
+}, "HTML or JSON labeled font/woff2 at a cross-origin no-cors font preload is blocked");
+
+promise_test(async () => {
+  const { url } = counted(same, { type: "text/html", content: html });
+  assert_equals(await load("script", url), "load");
+}, "A same-origin <script> of HTML is not blocked");
+
+promise_test(async () => {
+  const { url } = counted(cross, { type: "text/html", content: html, cors: true });
+  assert_equals(await load("script", url, { crossorigin: "anonymous" }), "load");
+}, "A CORS <script> of HTML is not blocked");
+</script>

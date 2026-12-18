@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A preload-scanned cross-origin classic script with charset=utf-16, served as JSON, runs</title>
+<!--
+  Crane test (lane orb1, GitHub #569): Fetch's opaque-response-safelist check
+  (whatwg/fetch#1755) decodes a response that names no charset with the
+  request's no-cors JavaScript fallback encoding before its step 15 parses
+  it - for a classic script, the script's charset attribute's encoding, else
+  its document's (whatwg/html#12914). The script below is parser-inserted
+  after a parser-blocking one, so the speculative preload scanner fetches it
+  first and the element consumes that response: the scanner's request must
+  carry the same fallback encoding, or the UTF-16 body decodes as UTF-8, fails
+  to parse, and is blocked. (fetch/orb/tentative/script-utf16-without-bom-
+  hint-charset.sub.html, which every browser passes, is the same case.)
+-->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<div id=log></div>
+<script>
+setup({ single_test: true });
+window.orb1Utf16Ran = false;
+</script>
+<script charset="utf-16" src="http://{{domains[www1]}}:{{ports[http][0]}}/preload/resources/prefetch-info.py?key={{uuid()}}&type=application/json&cors=false&content=%77%00%69%00%6E%00%64%00%6F%00%77%00%2E%00%6F%00%72%00%62%00%31%00%55%00%74%00%66%00%31%00%36%00%52%00%61%00%6E%00%20%00%3D%00%20%00%74%00%72%00%75%00%65%00%3B%00"></script>
+<script>
+assert_true(window.orb1Utf16Ran, "the UTF-16 cross-origin script ran");
+done();
+</script>
