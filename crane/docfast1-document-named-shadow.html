@@ -112,8 +112,10 @@ test(t => {
 
 test(t => {
   document.docfast1Expando = 5;
-  t.add_cleanup(() => { delete document.docfast1Expando; });
   const form = add(t, "form", { name: "docfast1Expando" });
+  // Cleanups run in the order they were added: the form goes first, so the
+  // delete never meets the named property, which strict mode would refuse.
+  t.add_cleanup(() => { delete document.docfast1Expando; });
   assert_equals(document.docfast1Expando, 5, "an own property hides the named property");
   delete document.docfast1Expando;
   assert_equals(document.docfast1Expando, form, "once it is gone, the named property");
