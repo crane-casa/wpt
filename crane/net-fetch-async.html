@@ -27,8 +27,14 @@ promise_test(async () => {
 }, "a timer runs while a fetch is in flight");
 
 promise_test(async () => {
+  // Two different URLs: two fetches of ONE URL may be collapsed by the HTTP
+  // cache (RFC 9111 section 4), and with a response whose headers come late
+  // and that has no freshness, Chrome 159 and Firefox 161 send the second
+  // request only when the first one's headers arrive (2016 ms and 2056 ms for
+  // two one-second responses; Safari 27.3 1006 ms), so a same-URL pair tests
+  // the cache, not fetch()'s parallelism (crane-casa/crane#583).
   const started = Date.now();
-  const responses = await Promise.all([fetch(slow(1000)), fetch(slow(1000))]);
+  const responses = await Promise.all([fetch(slow(1000) + "&n=1"), fetch(slow(1000) + "&n=2")]);
   assert_equals(responses[0].status, 200);
   assert_equals(responses[1].status, 200);
   assert_less_than(Date.now() - started, 1900, "two one-second fetches overlapped");

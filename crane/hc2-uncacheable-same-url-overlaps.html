@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>HTTP cache: concurrent fetches of one URL whose response cannot be reused do not keep waiting on each other</title>
+<link rel="help" href="https://fetch.spec.whatwg.org/#http-network-or-cache-fetch">
+<link rel="help" href="https://www.rfc-editor.org/rfc/rfc9111#section-4">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script>
+// RFC 9111 section 4 lets a cache collapse concurrent requests for one key
+// (a MAY). Promise.all of two fetch()es of one URL whose headers come after
+// 1 s, with no freshness and no validators (probed 2026-12-17): Chrome 159
+// 2016 ms and Firefox 161 2056 ms (the second request sent when the first
+// one's headers came, in every round), Safari 27.3 1006 ms (no wait ever).
+// Crane waits for the headers in the first round, as Chrome and Firefox do;
+// once that response could not answer the request that waited, it remembers
+// the key and later pairs overlap (docs/deviations.md, crane-casa/crane#583).
+// Subtest 1 pins that departure: Chrome and Firefox fail it, Safari passes.
+const token = () => Math.random().toString(36).slice(2);
+
+promise_test(async () => {
+  const url = `/common/slow.py?delay=1000&u=${token()}`;
+  // The first round may wait (Chrome and Firefox: about 2 s; Crane too).
+  await Promise.all([fetch(url), fetch(url)]);
+  const started = Date.now();
+  const responses = await Promise.all([fetch(url), fetch(url)]);
+  assert_equals(responses[0].status, 200);
+  assert_equals(responses[1].status, 200);
+  assert_less_than(Date.now() - started, 1900, "the second round's two one-second fetches overlapped");
+}, "after a same-URL pair whose response could not be reused, the next pair overlaps");
+
+promise_test(async () => {
+  // Headers after 100 ms, then a body over about 1.1 s, with no freshness:
+  // the headers already say the first response cannot answer the second
+  // fetch. Chrome 159 and Safari 27.3 send both at once; Firefox 161 waits
+  // for the whole body when it is not resumable (about twice as long).
+  const url = `/fetch/api/resources/trickle.py?ms=100&count=10&u=${token()}`;
+  const started = Date.now();
+  const texts = await Promise.all([fetch(url).then(r => r.text()), fetch(url).then(r => r.text())]);
+  assert_equals(texts[0], "TEST_TRICKLE\n".repeat(10));
+  assert_equals(texts[1], texts[0]);
+  assert_less_than(Date.now() - started, 2000, "the two slow bodies arrived together");
+}, "a same-URL pair whose response has no freshness overlaps once its headers are in");
+</script>
