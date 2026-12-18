@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>getElementsByName's live NodeList read in any order, and after every kind of change</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/dom.html#dom-document-getelementsbyname">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<div id="first"><input id="a1" name="a"><p id="a2" name="a">x</p></div>
+<section id="mid"><span id="b1" name="b"></span><div><div><input id="a3" name="a"></div></div>
+<svg id="svgroot"><rect id="s1" name="a"/></svg><input id="a4" name="a"></section>
+<template id="tpl"><input id="t1" name="a"></template>
+<div id="host"></div><input id="a5" name="a"><input id="e1" name="">
+<script>
+// Crane (GitHub #552) keeps the items a count of the list walked, and reads
+// them until the tree changes. Each check reads the length and every item -
+// backwards, forwards and out of order - against "all the HTML elements in
+// that document that have a name attribute whose value is identical to the
+// elementName argument, in tree order", computed in script.
+function expected(name) {
+  return Array.from(document.querySelectorAll('[name]'))
+    .filter((e) => e.namespaceURI === 'http://www.w3.org/1999/xhtml' && e.getAttribute('name') === name);
+}
+
+function check(name) {
+  const want = expected(name);
+  const list = document.getElementsByName(name);
+  const n = want.length;
+  for (let i = n - 1; i >= 0; i--) assert_equals(list[i], want[i], `[${i}] read backwards`);
+  assert_equals(list.length, n, 'length');
+  for (let i = 0; i < n; i++) assert_equals(list.item(i), want[i], `item(${i})`);
+  for (let k = 0; k < 3 * n; k++) { const i = (k * 7) % n; assert_equals(list[i], want[i], `[${i}] out of order`); }
+  assert_equals(list[n], undefined, 'past the end');
+  assert_equals(list.item(n + 5), null, 'item past the end');
+  assert_equals(list.length, n, 'length again');
+}
+
+test(() => {
+  check('a');
+  assert_array_equals(expected('a').map((e) => e.id), ['a1', 'a2', 'a3', 'a4', 'a5']);
+  check('b');
+  check('');
+  check('nothing');
+}, 'read in any order: tree order, HTML elements only, light tree only');
+
+const kept = document.getElementsByName('a');
+const steps = [
+  ['inserted at the end', () => { const e = document.createElement('input'); e.name = 'a'; document.body.append(e); }],
+  ['inserted at the start', () => { const e = document.createElement('img'); e.setAttribute('name', 'a'); document.getElementById('first').prepend(e); }],
+  ['inserted inside a subtree', () => { const d = document.createElement('div'); d.innerHTML = '<b><i name=a id=deep></i></b>'; document.getElementById('mid').firstChild.after(d); }],
+  ['removed from the middle', () => document.getElementById('a3').remove()],
+  ['removed at the start', () => kept[0].remove()],
+  ['a subtree holding one removed', () => document.getElementById('deep').parentNode.parentNode.remove()],
+  ['a name changed away', () => document.getElementById('a2').setAttribute('name', 'b')],
+  ['a name changed to it', () => document.getElementById('b1').setAttribute('name', 'a')],
+  ['a name removed', () => document.getElementById('a4').removeAttribute('name')],
+  ['a name made empty', () => { document.getElementById('a1').name = ''; }],
+  ['moved before the others', () => document.getElementById('first').before(document.getElementById('a5'))],
+  ['moved to the end', () => document.body.append(document.getElementById('first'))],
+  ['another namespace', () => { const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('name', 'a'); document.getElementById('svgroot').append(r); }],
+  ['template contents', () => document.getElementById('tpl').content.append(Object.assign(document.createElement('input'), { name: 'a' }))],
+  ['a shadow tree', () => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); root.innerHTML = '<input name=a>'; }],
+  ['a detached tree', () => { const d = document.createElement('div'); d.innerHTML = '<input name=a>'; }],
+];
+for (const [label, change] of steps) {
+  test(() => {
+    kept.length;
+    kept[kept.length - 1];
+    change();
+    check('a');
+    check('b');
+    check('');
+    assert_equals(document.getElementsByName('a'), kept, 'the same object while it is kept');
+  }, `a kept list read after a change: ${label}`);
+}
+
+test(() => {
+  const holder = document.createElement('div');
+  document.body.append(holder);
+  for (let i = 0; i < 60; i++) { const e = document.createElement(i % 3 ? 'input' : 'select'); e.name = 'f' + (i % 5); holder.append(e); }
+  for (let i = 0; i < 400; i++) {
+    const name = 'f' + (i % 5);
+    const l = document.getElementsByName(name);
+    const want = expected(name);
+    assert_equals(l.length, want.length, `length at ${i}`);
+    assert_equals(l[i % 12], want[i % 12], `item at ${i}`);
+    if (i % 37 === 0) holder.append(holder.firstElementChild);
+    if (i % 53 === 0) holder.firstElementChild.name = 'f' + ((i + 1) % 5);
+  }
+}, 'five lists read in turn, indexes going down as well as up, with changes between');
+</script>

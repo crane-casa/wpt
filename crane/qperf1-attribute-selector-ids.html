@@ -1,0 +1,130 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Attribute selectors in no namespace: querySelectorAll, matches and closest answer as the selector's definition</title>
+<link rel="help" href="https://drafts.csswg.org/selectors-4/#attribute-selectors">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<div id="root">
+  <article id="card3" class="card featured k3" role="article" data-rank="3" data-x="y" data-testid="card-3"><header id="head3" data-x="z"></header></article>
+  <article id="card33" class="card featured k3 pinned" role="article" data-rank="3" data-testid="card-33"></article>
+  <article id="card4" class="card k4" role="article" data-rank="4" data-x="Y" data-testid="card-4"></article>
+  <input id="t1" type="text" data-e="">
+  <input id="t2" type="TEXT">
+  <div id="other" data-other="card-3" lang="en-US"></div>
+  <p id="camel"></p>
+  <svg id="svg" viewBox="0 0 1 1" data-x="y"><rect id="rect"/></svg>
+  <span id="spaced"></span>
+</div>
+<script>
+// Crane (GitHub #553) compares a query's attribute selectors in no namespace
+// by the Browser's attribute name and value ids. Each answer here is checked
+// against the selector's definition, computed in script from the attributes
+// themselves (Selectors 4 section 6; HTML's case-sensitivity of selectors:
+// the lowercase name for an HTML element in an HTML document, the name as
+// written otherwise; `i` and `s`; HTML's attributes whose values compare
+// ASCII case-insensitively - `type` and `lang` among them - for an HTML
+// element in an HTML document).
+const camel = document.getElementById('camel');
+camel.setAttributeNS(null, 'dataCamel', 'v');
+camel.setAttribute('dataUpper', 'v');
+document.getElementById('rect').setAttributeNS(null, 'dataCamel', 'w');
+document.getElementById('spaced').setAttributeNS('urn:x', 'p:data-x', 'y');
+
+const insensitiveValues = new Set(['type', 'lang']);
+// [name op value flag]: the selector as parsed by hand.
+const cases = [
+  ['data-x', null], ['data-x', '=', 'y'], ['data-x', '=', 'Y'], ['data-x', '=', 'Y', 'i'], ['data-x', '=', 'y', 's'],
+  ['data-x', '=', ''], ['data-e', null], ['data-e', '=', ''], ['data-e', '=', 'x'],
+  ['data-testid', '=', 'card-3'], ['data-testid', '=', 'card-37'], ['data-other', '=', 'card-3'],
+  ['data-testid', '^=', 'card-'], ['data-testid', '$=', '-3'], ['data-testid', '*=', 'ard'],
+  ['data-testid', '~=', 'card-3'], ['data-testid', '|=', 'card'], ['lang', '|=', 'en'], ['lang', '|=', 'EN'],
+  ['type', '=', 'text'], ['type', '=', 'TEXT'], ['type', '=', 'TEXT', 's'], ['type', '=', 'text', 'i'],
+  ['datacamel', null], ['dataCamel', null], ['dataCamel', '=', 'w'], ['dataupper', null], ['dataUpper', null],
+  ['viewBox', null], ['viewBox', '=', '0 0 1 1'], ['nothing-has-this', null], ['nothing-has-this', '=', 'v'],
+  ['data-x', '=', 'no-attribute-has-this-value'], ['role', '=', 'article'], ['data-rank', '=', '3'],
+];
+
+function text(c) {
+  const [name, op, value, flag] = c;
+  return op === null ? `[${name}]` : `[${name}${op}"${value}"${flag ? ' ' + flag : ''}]`;
+}
+
+function definition(el, c, htmlDocument) {
+  const [name, op, value, flag] = c;
+  const html = htmlDocument && el.namespaceURI === 'http://www.w3.org/1999/xhtml';
+  const wanted = html ? name.toLowerCase() : name;
+  if (!el.hasAttributeNS(null, wanted)) return false;
+  if (op === null) return true;
+  const insensitive = flag === 'i' || (!flag && html && insensitiveValues.has(name.toLowerCase()));
+  let own = el.getAttributeNS(null, wanted);
+  let want = value;
+  if (insensitive) { own = own.toLowerCase(); want = want.toLowerCase(); }
+  switch (op) {
+    case '=': return own === want;
+    case '^=': return want !== '' && own.startsWith(want);
+    case '$=': return want !== '' && own.endsWith(want);
+    case '*=': return want !== '' && own.includes(want);
+    case '~=': return want !== '' && !/\s/.test(want) && own.split(/[ \t\n\r\f]+/).includes(want);
+    case '|=': return own === want || own.startsWith(want + '-');
+  }
+  throw new Error('no operator ' + op);
+}
+
+function check(root, htmlDocument, label) {
+  const all = Array.from(root.querySelectorAll('*'));
+  for (const c of cases) {
+    const selector = text(c);
+    test(() => {
+      const want = all.filter((el) => definition(el, c, htmlDocument));
+      assert_array_equals(Array.from(root.querySelectorAll(selector)), want, 'querySelectorAll');
+      assert_equals(root.querySelector(selector), want[0] || null, 'querySelector');
+      for (const el of all) {
+        assert_equals(el.matches(selector), definition(el, c, htmlDocument), 'matches on #' + (el.id || el.localName));
+        let expected = null;
+        for (let at = el; at && at.nodeType === 1; at = at.parentNode) if (definition(at, c, htmlDocument)) { expected = at; break; }
+        assert_equals(el.closest(selector), expected, 'closest from #' + (el.id || el.localName));
+      }
+    }, `${label}: ${selector}`);
+  }
+}
+
+check(document.getElementById('root'), true, 'HTML document');
+
+// The same attributes in an XML document: every name compared as written.
+const xml = document.implementation.createDocument(null, 'root');
+for (const source of document.getElementById('root').children) {
+  const copy = xml.createElementNS(source.namespaceURI, source.localName);
+  for (const a of source.attributes) copy.setAttributeNS(a.namespaceURI, a.name, a.value);
+  xml.documentElement.append(copy);
+}
+check(xml.documentElement, false, 'XML document');
+
+// A name and a value no attribute had are found by the next query, and gone
+// with the last attribute that had them.
+test(() => {
+  const card4 = document.getElementById('card4');
+  assert_equals(document.querySelector('[data-new="fresh"]'), null);
+  card4.setAttribute('data-new', 'fresh');
+  assert_equals(document.querySelector('[data-new="fresh"]'), card4);
+  card4.removeAttribute('data-new');
+  assert_equals(document.querySelector('[data-new="fresh"]'), null);
+  document.getElementById('t1').setAttribute('data-newer', 'fresh2');
+  assert_equals(document.querySelector('[data-new]'), null);
+  assert_equals(document.querySelector('[data-newer="fresh2"]'), document.getElementById('t1'));
+  const card3 = document.getElementById('card3');
+  card3.setAttribute('data-testid', 'card-37');
+  assert_equals(document.querySelector('[data-testid="card-37"]'), card3);
+  assert_equals(document.querySelector('[data-testid="card-3"]'), null);
+  card3.setAttribute('data-testid', 'card-3');
+}, 'names and values that come and go between queries');
+
+// The query rows' long compound selector.
+test(() => {
+  const s = 'article.card.featured.k3[data-rank="3"][role="article"][data-testid^="card-"]:not(.pinned):not(.hidden)';
+  assert_array_equals(Array.from(document.querySelectorAll(s)), [document.getElementById('card3')]);
+  assert_true(document.getElementById('card3').matches(s));
+  assert_false(document.getElementById('card33').matches(s));
+}, 'a long compound selector');
+</script>
