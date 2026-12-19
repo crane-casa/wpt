@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A sandboxed frame's about:blank popup: its creator's opaque origin unless the sandbox propagates</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-browsing-context">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+// Lane opq1 (GitHub #628). HTML "create a new browsing context and document"
+// gives a popup's initial about:blank document its creator's origin - an
+// opaque one too - unless the popup inherits the sandboxed origin flag
+// ("determining the origin" step 1: a new opaque origin). With
+// allow-popups-to-escape-sandbox the frame shares its opaque origin with the
+// popup, so "the document open steps" step 4 lets it write there (the same
+// opaque origin is same origin). Without it, the popup is sandboxed with a
+// new opaque origin and the frame cannot reach it. Chrome 159, Firefox 161
+// and Safari 27.3 all behave so.
+const frameScript = `
+  const r = {};
+  const w = window.open();
+  try { r.url = w.document.URL; } catch (e) { r.url = e.name; }
+  try { r.origin = w.origin; } catch (e) { r.origin = e.name; }
+  try {
+    w.document.write('<script>opener.seen = [self.origin, (() => { try { return opener.document.URL; } catch (e) { return e.name; } })()].join(" ");</scr' + 'ipt>');
+    w.document.close();
+    r.write = 'ok';
+  } catch (e) { r.write = e.name; }
+  r.seen = String(self.seen);
+  try { w.close(); } catch (e) {}
+  parent.postMessage(JSON.stringify(r), '*');
+`;
+
+function popupReport(sandbox) {
+  return new Promise(resolve => {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', sandbox);
+    addEventListener('message', function listener(e) {
+      if (e.source !== frame.contentWindow) return;
+      removeEventListener('message', listener);
+      frame.remove();
+      resolve(JSON.parse(e.data));
+    });
+    frame.srcdoc = '<script>' + frameScript + '</scr' + 'ipt>';
+    document.body.append(frame);
+  });
+}
+
+promise_test(async () => {
+  const r = await popupReport('allow-scripts allow-popups allow-popups-to-escape-sandbox');
+  assert_equals(r.url, 'about:blank', 'the frame reads its popup\'s document');
+  assert_equals(r.origin, 'null', 'the popup\'s origin is opaque');
+  assert_equals(r.write, 'ok', 'the frame writes into its popup');
+  assert_equals(r.seen, 'null about:srcdoc', 'the popup reads its opener\'s document');
+}, 'allow-popups-to-escape-sandbox: the about:blank popup has the frame\'s own opaque origin');
+
+promise_test(async () => {
+  const r = await popupReport('allow-scripts allow-popups');
+  assert_equals(r.url, 'SecurityError', 'the frame cannot read its popup\'s document');
+  assert_equals(r.origin, 'SecurityError', 'nor its origin');
+  assert_equals(r.write, 'SecurityError', 'nor write into it');
+  assert_equals(r.seen, 'undefined', 'nothing ran in the popup on the frame\'s behalf');
+}, 'a propagated sandbox: the about:blank popup has a new opaque origin');
+</script>
+</body>
