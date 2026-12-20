@@ -98,17 +98,27 @@ test(t => {
 }, "Assigning a shadowed attribute that has no setter fails");
 
 test(t => {
+  // Since lane quick1 (GitHub #654) every named item is an own property of
+  // the document, a built-in's name or not: the ruled descriptor shape and
+  // [[Delete]]/[[DefineOwnProperty]] of docs/deviations.md D1 and D2
+  // ([ruling quick1-4]) apply to it too. [[Set]] is still WebIDL's.
   const named = add(t, "form", { name: "docfast1Plain" });
   const desc = Object.getOwnPropertyDescriptor(document, "docfast1Plain");
   assert_equals(desc.value, named);
-  assert_false(desc.writable, "no named setter");
+  assert_true(desc.writable, "the ruled shape: writable (WebIDL says false; D2)");
   assert_true(desc.enumerable);
   assert_true(desc.configurable);
-  assert_throws_js(TypeError, () => { delete document.docfast1Plain; }, "no named deleter: [[Delete]] is false");
-  assert_throws_js(TypeError, () => { Object.defineProperty(document, "docfast1Plain", { value: 1 }); }, "[[DefineOwnProperty]] is false");
   assert_throws_js(TypeError, () => { document.docfast1Plain = 1; }, "[[Set]] is false");
   assert_equals(document.docfast1Plain, named);
-}, "A named item no built-in shares a name with keeps WebIDL's [[GetOwnProperty]], [[Delete]], [[DefineOwnProperty]] and [[Set]]");
+  assert_true(delete document.docfast1Plain, "the own property is deleted (WebIDL says false; D1)");
+  assert_equals(document.docfast1Plain, undefined, "deleted until the name changes");
+  named.removeAttribute("name");
+  named.setAttribute("name", "docfast1Plain");
+  assert_equals(document.docfast1Plain, named, "named again");
+  Object.defineProperty(document, "docfast1Plain", { value: 1, configurable: true });
+  assert_equals(document.docfast1Plain, 1, "redefined (WebIDL says false; D1)");
+  delete document.docfast1Plain;
+}, "A named item no built-in shares a name with: [[GetOwnProperty]], [[Delete]] and [[DefineOwnProperty]] as ruled, [[Set]] as WebIDL");
 
 test(t => {
   document.docfast1Expando = 5;
@@ -118,8 +128,14 @@ test(t => {
   t.add_cleanup(() => { delete document.docfast1Expando; });
   assert_equals(document.docfast1Expando, 5, "an own property hides the named property");
   delete document.docfast1Expando;
-  assert_equals(document.docfast1Expando, form, "once it is gone, the named property");
-}, "An expando made before the named item hides it until it is deleted");
+  // docs/deviations.md D5 ([ruling quick1-8]): the named item does not come
+  // back when the expando goes - WebIDL shows it again - only when its name
+  // is supported anew.
+  assert_equals(document.docfast1Expando, undefined, "deleted: not shown again (D5)");
+  form.removeAttribute("name");
+  form.setAttribute("name", "docfast1Expando");
+  assert_equals(document.docfast1Expando, form, "the name added again: the named property");
+}, "An expando made before the named item hides it; once deleted, the item shows when its name is added again");
 
 test(t => {
   add(t, "form", { name: "location" });

@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Document named properties: hits, misses, shadowing and dynamic changes, as own properties of the document</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem">
+<link rel="help" href="https://webidl.spec.whatwg.org/#LegacyOverrideBuiltIns">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<div id="host"></div>
+<script>
+"use strict";
+// Lane quick1 (GitHub #654): every supported name of the document is an own
+// property of its wrapper, and a miss is an ordinary property load. These
+// cases pin what HTML 3.1.7 and WebIDL [LegacyOverrideBuiltIns] say through
+// every change of the named items, and the descriptor shape ruled for every
+// name ([ruling quick1-4]; docs/deviations.md D1, D2).
+const host = document.getElementById("host");
+function add(t, tag, attributes, parent = host) {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  parent.append(element);
+  t.add_cleanup(() => element.remove());
+  return element;
+}
+
+test(t => {
+  assert_equals(document.quick1Miss, undefined, "a miss");
+  assert_false("quick1Miss" in document, "not in the document");
+  for (let i = 0; i < 50; i++) assert_equals(document.quick1Miss, undefined, "a miss, read again");
+  const form = add(t, "form", { name: "quick1Miss" });
+  assert_equals(document.quick1Miss, form, "the same load site after the name appears");
+  form.remove();
+  assert_equals(document.quick1Miss, undefined, "and after it goes");
+}, "A miss is undefined, and becomes a hit the moment an element takes the name");
+
+test(t => {
+  const img = add(t, "img", { name: "quick1Hit" });
+  assert_equals(document.quick1Hit, img, "one img");
+  assert_true("quick1Hit" in document);
+  assert_true(Object.prototype.hasOwnProperty.call(document, "quick1Hit"), "an own property");
+  const second = add(t, "form", { name: "quick1Hit" });
+  const both = document.quick1Hit;
+  assert_true(both instanceof HTMLCollection, "two: a collection");
+  assert_array_equals([...both], [img, second]);
+  img.remove();
+  assert_equals(document.quick1Hit, second, "one left");
+  second.remove();
+  assert_equals(document.quick1Hit, undefined, "none");
+  assert_false(Object.prototype.hasOwnProperty.call(document, "quick1Hit"), "no own property left");
+}, "A name held by one, two, one and no elements");
+
+test(t => {
+  const img = add(t, "img", { id: "quick1Id", name: "quick1Name" });
+  const names = Object.getOwnPropertyNames(document).filter(n => n === "quick1Id" || n === "quick1Name");
+  assert_array_equals(names, ["quick1Id", "quick1Name"], "the id before the name");
+  img.removeAttribute("name");
+  assert_equals(document.quick1Id, undefined, "an img's id counts only while it has a name");
+  assert_equals(document.quick1Name, undefined);
+}, "An img's id and name, and the id going with the name");
+
+test(t => {
+  const name = "quick1\u00e9\u4e2d";
+  const form = add(t, "form", { name });
+  assert_equals(document[name], form, "a non-ASCII name");
+  form.remove();
+  assert_equals(document[name], undefined);
+}, "A non-ASCII name");
+
+test(t => {
+  const img = add(t, "img", { name: "42" });
+  assert_equals(document[42], img, "an array index name");
+  assert_true(42 in document);
+  img.remove();
+  assert_equals(document[42], undefined);
+  assert_false(42 in document);
+}, "An array index name");
+
+test(t => {
+  document.quick1Expando = "mine";
+  t.add_cleanup(() => { delete document.quick1Expando; });
+  add(t, "form", { name: "quick1Expando" });
+  assert_equals(document.quick1Expando, "mine", "an own property script made hides the named property");
+}, "An expando hides a named property added after it");
+
+test(t => {
+  Document.prototype.quick1Proto = "proto";
+  t.add_cleanup(() => { delete Document.prototype.quick1Proto; });
+  assert_equals(document.quick1Proto, "proto");
+  const form = add(t, "form", { name: "quick1Proto" });
+  assert_equals(document.quick1Proto, form, "a named property shadows a name script put on the prototype");
+  form.remove();
+  assert_equals(document.quick1Proto, "proto");
+}, "[LegacyOverrideBuiltIns]: a name script added to Document.prototype is shadowed too");
+
+test(t => {
+  const form = add(t, "form", { name: "quick1Desc" });
+  const desc = Object.getOwnPropertyDescriptor(document, "quick1Desc");
+  assert_equals(desc.value, form, "value");
+  assert_true(desc.enumerable, "enumerable");
+  assert_true(desc.configurable, "configurable");
+  assert_true(desc.writable, "writable: the ruled shape (WebIDL says false)");
+  // Document is not [LegacyUnenumerableNamedProperties] (HTML's IDL; only
+  // Window, HTMLFormElement, HTMLAllCollection, PluginArray, MimeTypeArray
+  // and Plugin are): its named properties are enumerable.
+  assert_true(Object.keys(document).includes("quick1Desc"), "Object.keys lists it");
+  let seen = false;
+  for (const key in document) if (key === "quick1Desc") seen = true;
+  assert_true(seen, "for-in sees it");
+  assert_true("quick1Desc" in document, "in");
+  document.quick1Desc = 5;
+  assert_equals(document.quick1Desc, form, "an assignment does not replace it");
+}, "A named property's descriptor, as ruled for every name");
+</script>
