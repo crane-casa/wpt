@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A loading=lazy iframe far below the viewport waits for a scroll, not for the window's load event</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-loading-attributes">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body style="margin:0">
+<!--
+  HTML 2.5.7: a lazy iframe's navigation is its lazy load resumption steps,
+  run from the lazy load intersection observer's callback once the frame
+  intersects the viewport grown by the lazy load scroll margin. Chrome,
+  Firefox and Safari never start a frame 2000vh below the viewport until a
+  scroll brings it near. The slow script holds the window's load event for
+  2 s; the frame's own document is fast, so a frame that started at the
+  first rendering opportunity would load long before the load event.
+-->
+<div style="height:2000vh"></div>
+<iframe id="far" loading="lazy" src="/common/blank.html?lazy635-far" width="200" height="100"></iframe>
+<script async src="/common/slow.py"></script>
+<script>
+async_test(t => {
+  const far = document.getElementById("far");
+  let windowLoaded = false;
+  far.onload = t.step_func_done(() => {
+    assert_true(windowLoaded, "the far frame loads only after the scroll the load listener makes");
+  });
+  window.addEventListener("load", t.step_func(() => {
+    windowLoaded = true;
+    assert_equals(performance.getEntriesByName(far.src).length, 0,
+                  "the far frame was not fetched before it came near the viewport");
+    far.scrollIntoView();
+  }));
+}, "A loading=lazy iframe far below the viewport loads only once scrolled into view");
+</script>
+</body>
