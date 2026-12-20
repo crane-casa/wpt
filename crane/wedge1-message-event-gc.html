@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: a message event keeps its data and its wrapper through a collection between its listeners</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/web-messaging.html#window-post-message-steps">
+<link rel="help" href="https://webidl.spec.whatwg.org/#call-a-user-objects-operation">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+"use strict";
+// GitHub #604. window.postMessage fires a MessageEvent from a task. The first
+// listener marks the event and throws; its exception is reported once its
+// call is over, so the window's error listener runs with the event in no
+// JavaScript frame, and collects. The second listener must still see the same
+// event: the mark the first listener set, and the data (Chrome, Firefox and
+// Safari keep the event for the whole dispatch).
+setup({ allow_uncaught_exception: true });
+
+promise_test(async () => {
+  let resolveSeen;
+  const seen = new Promise(resolve => { resolveSeen = resolve; });
+  const onerror = e => { e.preventDefault(); TestUtils.gc(); };
+  // The first listener recognises the test's message by its data; the
+  // second by the first having run, so that a lost data still settles.
+  let firstRan = false;
+  const first = e => {
+    if (!e.data || e.data.from !== "wedge1") return;
+    firstRan = true;
+    e.mark = "marked";
+    throw new Error("first listener");
+  };
+  const second = e => {
+    if (!firstRan) return;
+    firstRan = false;
+    resolveSeen({ mark: e.mark, x: e.data ? e.data.x : e.data });
+  };
+  window.addEventListener("error", onerror);
+  window.addEventListener("message", first);
+  window.addEventListener("message", second);
+  try {
+    postMessage({ from: "wedge1", x: 42 }, "*");
+    const got = await seen;
+    assert_equals(got.mark, "marked", "the second listener sees the event the first listener marked");
+    assert_equals(got.x, 42, "the second listener sees the event's data");
+  } finally {
+    window.removeEventListener("error", onerror);
+    window.removeEventListener("message", first);
+    window.removeEventListener("message", second);
+  }
+}, "a message event keeps its data and its wrapper when its first listener's error report collects before the second listener");
+</script>

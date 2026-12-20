@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: a formdata event keeps its FormData through a collection between its listeners</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set">
+<link rel="help" href="https://webidl.spec.whatwg.org/#call-a-user-objects-operation">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<form id="f"><input name="a" value="1"></form>
+<script>
+"use strict";
+// GitHub #604. new FormData(form) fires a formdata event whose formData is a
+// new FormData, then reads that FormData's entries. The first listener
+// appends an entry and throws; its exception is reported once its call is
+// over, so the window's error listener runs with the event in no JavaScript
+// frame, and collects. The event, its FormData and the entry must all still
+// be there for the second listener, for the constructor's own read, and for
+// script that kept the event (Chrome, Firefox and Safari keep the event for
+// the whole dispatch).
+setup({ allow_uncaught_exception: true });
+
+test(() => {
+  const form = document.getElementById("f");
+  let saved = null;
+  const onerror = e => { e.preventDefault(); TestUtils.gc(); };
+  const first = e => { e.formData.append("b", "2"); throw new Error("first listener"); };
+  const second = e => { saved = e; };
+  window.addEventListener("error", onerror);
+  form.addEventListener("formdata", first);
+  form.addEventListener("formdata", second);
+  let constructed;
+  try {
+    constructed = new FormData(form);
+  } finally {
+    window.removeEventListener("error", onerror);
+    form.removeEventListener("formdata", first);
+    form.removeEventListener("formdata", second);
+  }
+  TestUtils.gc();
+  assert_equals(constructed.get("a"), "1", "the constructed FormData has the form's entry");
+  assert_equals(constructed.get("b"), "2", "the constructed FormData has the first listener's entry");
+  assert_true(saved instanceof FormDataEvent, "the second listener ran");
+  assert_true(saved.formData instanceof FormData, "the kept event still has its FormData");
+  assert_equals(saved.formData.get("a"), "1", "the kept event's FormData has the form's entry");
+  assert_equals(saved.formData.get("b"), "2", "the kept event's FormData has the first listener's entry");
+}, "a formdata event keeps its FormData when its first listener's error report collects before the second listener");
+</script>
