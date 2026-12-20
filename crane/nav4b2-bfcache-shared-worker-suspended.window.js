@@ -49,6 +49,9 @@ promise_test(async t => {
   await rc1.executeScript(connect, [workerUrl, name]);
   await prepareForBFCache(rc1);
   const rc2 = await rc1.navigateToNew();
+  // The next page runs: this one is in the back/forward cache now - navigateToNew
+  // returns once the navigation has started, not once it has committed (GitHub #670).
+  await rc2.executeScript(() => 1);
   await new Promise(resolve => t.step_timeout(resolve, 1000));
   await rc2.historyBack();
   assert_true(await getBeforeBFCache(rc1), 'the page was restored from the back/forward cache');
@@ -70,6 +73,9 @@ promise_test(async t => {
   await other.executeScript(connect, [workerUrl, name]);
   await prepareForBFCache(rc1);
   const rc2 = await rc1.navigateToNew();
+  // The next page runs: this one is in the back/forward cache now - navigateToNew
+  // returns once the navigation has started, not once it has committed (GitHub #670).
+  await rc2.executeScript(() => 1);
   await new Promise(resolve => t.step_timeout(resolve, 1000));
   // The other owner, still shown, sees the worker tick throughout.
   const during = await other.executeScript(() => ask({op: 'stats'}));
@@ -102,6 +108,9 @@ promise_test(async t => {
   await other.executeScript(connect, [workerUrl, name]);
   await prepareForBFCache(rc1);
   const rc2 = await rc1.navigateToNew();
+  // The next page runs: this one is in the back/forward cache now - navigateToNew
+  // returns once the navigation has started, not once it has committed (GitHub #670).
+  await rc2.executeScript(() => 1);
   // The worker, kept running by the other owner, posts to every port - the
   // cached page's too, which must not hear it until it is shown again.
   await other.executeScript(() => ask({op: 'broadcast', value: 'while-cached'}));

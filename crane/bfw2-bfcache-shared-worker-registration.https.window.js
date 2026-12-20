@@ -50,6 +50,9 @@ promise_test(async t => {
 
   await prepareForBFCache(rc1);
   const rc2 = await rc1.navigateToNew();
+  // The next page runs: this one is in the back/forward cache now - navigateToNew
+  // returns once the navigation has started, not once it has committed (GitHub #670).
+  await rc2.executeScript(() => 1);
   // Its only owner is cached: the shared worker is suspended, and uses no
   // registration.
   await new Promise(resolve => t.step_timeout(resolve, 500));

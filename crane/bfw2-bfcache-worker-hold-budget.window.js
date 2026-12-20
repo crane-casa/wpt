@@ -15,11 +15,24 @@
 // and 2 x 16 MiB at the restore, 2026-12-19): a stated departure, in
 // docs/deviations.md. Below it, messages are delivered at the restore, the
 // case of back-forward-cache/broadcastchannel/dedicatedworker.tentative.window.js.
+//
+// The order (GitHub #670): every message is sent once the page is in the
+// back/forward cache - once the next page runs a script. Sent while the page
+// is still leaving, it reaches a worker that is still running, which runs
+// it: nothing is held, and the page is restored. Chrome 159, Firefox 161
+// and Safari 27.3 do the same (a flood 200 ms into a one-second redirect
+// was run by the worker before pagehide, 2026-12-20), and the upstream
+// back-forward-cache BroadcastChannel tests wait the same way
+// (assertSimplestScriptRuns on the new page before they post). The page
+// leaves through a one-second redirect, so a message sent before the next
+// page runs would always arrive first: the order is the test's, not the
+// timing's.
 'use strict';
 
 // A window with a dedicated worker counting the messages on BroadcastChannel
 // `name` and, with `port`, on a port whose other end the relay shared worker
-// /crane/resources/bfw2-relay-worker.js?<name> holds; then cached.
+// /crane/resources/bfw2-relay-worker.js?<name> holds; then cached: it leaves
+// through a one-second redirect, and this returns once the next page runs.
 async function cachedPageWithWorker(name, port) {
   const helper = new RemoteContextHelper();
   const rc1 = await helper.addWindow(/*config=*/ null, /*options=*/ {features: 'noopener'});
@@ -47,7 +60,12 @@ async function cachedPageWithWorker(name, port) {
     });
   }, [name, port]);
   await prepareForBFCache(rc1);
-  const rc2 = await rc1.navigateToNew();
+  const rc2 = await rc1.helper.createContext({
+    executorCreator: url => rc1.navigateTo('/common/slow-redirect.py?delay=1&location=' + encodeURIComponent(url)),
+  });
+  // The next page runs: this one is in the back/forward cache, its worker
+  // suspended.
+  assert_equals(await rc2.executeScript(() => 1), 1, 'the next page runs');
   return {rc1, rc2};
 }
 
