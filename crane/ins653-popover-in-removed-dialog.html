@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: removing a modal dialog that holds an open popover runs both removing steps</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/infrastructure.html#dom-trees">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/interactive-elements.html#the-dialog-element">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/popover.html#hide-popover-algorithm">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+"use strict";
+// Lane ins653 ([ruling ins653-3]): an element's own HTML removing steps (step 3: the dialog's)
+// run before the popover removing step (step 6), now dispatched by kind and as a generic step.
+// The visible effects of both: the dialog leaves the top layer and stops being modal, the popover
+// inside it is hidden without events, and the dialog keeps its open attribute.
+
+function setup(t) {
+  const dialog = document.createElement("dialog");
+  const popover = document.createElement("div");
+  popover.popover = "manual";
+  popover.textContent = "popover";
+  dialog.appendChild(popover);
+  document.body.appendChild(dialog);
+  t.add_cleanup(() => { dialog.remove(); });
+  dialog.showModal();
+  popover.showPopover();
+  return { dialog, popover };
+}
+
+test(t => {
+  const { dialog, popover } = setup(t);
+  assert_true(dialog.matches(":modal"), "modal before");
+  assert_true(popover.matches(":popover-open"), "popover open before");
+  let toggles = 0;
+  popover.addEventListener("beforetoggle", () => toggles++);
+  dialog.remove();
+  assert_false(dialog.matches(":modal"), "a removed dialog is not modal");
+  assert_true(dialog.open, "it keeps its open attribute");
+  assert_false(popover.matches(":popover-open"), "the popover inside it is hidden");
+  assert_equals(toggles, 0, "hidden without a beforetoggle event");
+  assert_equals(document.querySelector(":modal"), null, "no modal element is left");
+}, "both removing steps run for a dialog and the popover inside it");
+
+test(t => {
+  const { dialog, popover } = setup(t);
+  const holder = document.createElement("div");
+  dialog.remove();
+  holder.appendChild(dialog);
+  // A removal from a detached parent changes nothing more: the dialog stays open and not
+  // modal, and the popover stays hidden.
+  holder.removeChild(dialog);
+  assert_true(dialog.open);
+  assert_false(dialog.matches(":modal"));
+  assert_false(popover.matches(":popover-open"));
+  // Inserted again, it is an open non-modal dialog; the popover can be shown again.
+  document.body.appendChild(dialog);
+  popover.showPopover();
+  assert_true(popover.matches(":popover-open"));
+  assert_false(dialog.matches(":modal"));
+}, "a removal from a detached parent repeats nothing, and a reinsertion starts clean");
+</script>

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>Crane: a script-inserted element runs its own insertion steps and then processes internal resource links</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/infrastructure.html#dom-trees">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/links.html#process-internal-resource-links">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/html/dom/render-blocking/support/utils.js"></script>
+<link rel="expect" href="#ins653-target" blocking="render">
+<script>
+"use strict";
+// Lane ins653 ([ruling ins653-3]): HTML's insertion steps run the element's own steps (step 1)
+// before "process internal resource links" (step 4). A style element inserted by script with the
+// id an expect link waits for gets its sheet (its own step) and ends the render blocking (step 4)
+// in one insertion: rendering resumes before the parser reaches #last.
+const style = document.createElement("style");
+style.id = "ins653-target";
+style.textContent = "#ins653-probe { color: rgb(7, 8, 9); }";
+document.head.appendChild(style);
+
+async_test(t => {
+  assert_not_equals(style.sheet, null, "the style element's own insertion step made its sheet");
+  requestAnimationFrame(() => {
+    t.step(() => assert_false(!!document.getElementById("last"),
+      "the inserted target ended the render blocking before the parser reached #last"));
+    t.done();
+  });
+}, "a script-inserted expect-link target is processed in the same insertion as its own steps");
+</script>
+<body>
+  <div id="first">first</div>
+  <script>generateParserDelay();</script>
+  <div id="second">second</div>
+  <script>generateParserDelay();</script>
+  <div id="last">last</div>
+</body>

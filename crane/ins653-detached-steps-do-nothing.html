@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: the insertion steps that act only on a connected node do nothing in a detached tree</title>
+<link rel="help" href="https://dom.spec.whatwg.org/#concept-node-insert">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/infrastructure.html#dom-trees">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+"use strict";
+// GitHub #675 (lane ins653): a step that acts only on a connected node is skipped for a detached
+// insertion. Each case inserts into a detached tree first (nothing may happen), then connects the
+// same tree (the step must act), so a step skipped where it must run fails here too.
+
+const SVG = "http://www.w3.org/2000/svg";
+
+test(t => {
+  const before = document.baseURI;
+  const holder = document.createElement("div");
+  const base = document.createElement("base");
+  base.href = "https://ins653.invalid/detached/";
+  holder.appendChild(base);
+  assert_equals(document.baseURI, before, "a base element in a detached tree sets no base URL");
+  document.head.appendChild(base);
+  t.add_cleanup(() => base.remove());
+  assert_equals(document.baseURI, "https://ins653.invalid/detached/", "connected, it does");
+  base.remove();
+  assert_equals(document.baseURI, before, "removed, the document's own base URL is back");
+}, "base: the frozen base URL changes only when the element is connected");
+
+test(t => {
+  const holder = document.createElement("div");
+  const style = document.createElement("style");
+  style.textContent = "#ins653-target { color: rgb(1, 2, 3); }";
+  holder.appendChild(style);
+  assert_equals(style.sheet, null, "a style element in a detached tree has no sheet");
+  document.head.appendChild(style);
+  t.add_cleanup(() => style.remove());
+  assert_not_equals(style.sheet, null, "connected, it has one");
+  assert_equals(style.sheet.cssRules.length, 1);
+  holder.appendChild(style);
+  assert_equals(style.sheet, null, "moved back into the detached tree, it has none again");
+}, "style: a sheet only while connected, through every insertion and removal");
+
+test(t => {
+  const svg = document.createElementNS(SVG, "svg");
+  const style = document.createElementNS(SVG, "style");
+  style.textContent = "rect { fill: rgb(4, 5, 6); }";
+  svg.appendChild(style);
+  const holder = document.createElement("div");
+  holder.appendChild(svg);
+  assert_equals(style.sheet, null, "an SVG style element in a detached tree has no sheet");
+  document.body.appendChild(holder);
+  t.add_cleanup(() => holder.remove());
+  assert_not_equals(style.sheet, null, "connected, it has one");
+}, "SVG style: a sheet only while connected");
+
+function resourceCount(fragment) {
+  return performance.getEntriesByType("resource").filter(e => e.name.includes(fragment)).length;
+}
+
+promise_test(async t => {
+  const name = "ins653-svg-image-" + Math.random().toString(36).slice(2);
+  const svg = document.createElementNS(SVG, "svg");
+  const image = document.createElementNS(SVG, "image");
+  image.setAttribute("href", "/images/green.png?" + name);
+  svg.appendChild(image);
+  const holder = document.createElement("div");
+  holder.appendChild(svg);
+  await new Promise(resolve => step_timeout(resolve, 100));
+  assert_equals(resourceCount(name), 0, "an SVG image in a detached tree fetches nothing");
+  const loaded = new Promise(resolve => { image.onload = resolve; image.onerror = resolve; });
+  document.body.appendChild(holder);
+  t.add_cleanup(() => holder.remove());
+  await loaded;
+  assert_equals(resourceCount(name), 1, "connected, it fetches its href once");
+}, "SVG image: no fetch until connected");
+
+test(t => {
+  const holder = document.createElement("div");
+  const style = document.createElement("style");
+  style.textContent = "#ins653-x { color: red; }";
+  const inner = document.createElement("section");
+  inner.appendChild(style);
+  holder.appendChild(inner);
+  document.body.appendChild(holder);
+  t.add_cleanup(() => holder.remove());
+  assert_not_equals(style.sheet, null);
+  // A removal from a detached parent: first the subtree leaves the document, then the style
+  // leaves a parent that is no longer connected. Neither may bring a sheet back.
+  holder.remove();
+  assert_equals(style.sheet, null, "removed with its ancestor, the sheet is gone");
+  inner.removeChild(style);
+  assert_equals(style.sheet, null, "removed again from a detached parent, still none");
+}, "style: a removal from a detached parent changes nothing");
+</script>

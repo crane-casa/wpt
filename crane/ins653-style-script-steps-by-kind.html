@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: the style and script elements' steps run for their own kind, connected and detached, as before</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/semantics.html#update-a-style-block">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/scripting.html#script-processing-model">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+"use strict";
+// Lane ins653 ([ruling ins653-4]): the HTML and SVG style elements and the HTML script element
+// keep their state in a type shared outside their impl, so their insertion, removing, children
+// changed, post-connection and cloning steps are generic steps filtered to their own kind. Each
+// must still run for its kind exactly as before - connected and detached - and for no other.
+
+const SVG = "http://www.w3.org/2000/svg";
+window.ran = [];
+
+test(t => {
+  const holder = document.createElement("div");
+  const style = document.createElement("style");
+  holder.appendChild(style);
+  style.textContent = "#a { color: red; }";
+  assert_equals(style.sheet, null, "detached: no sheet, even after its children change");
+  document.head.appendChild(style);
+  t.add_cleanup(() => style.remove());
+  assert_equals(style.sheet.cssRules.length, 1, "connected: its insertion step made the sheet");
+  style.appendChild(document.createTextNode("#b { color: blue; }"));
+  assert_equals(style.sheet.cssRules.length, 2, "its children changed step updated the sheet");
+  style.firstChild.data = "";
+  assert_equals(style.sheet.cssRules.length, 1, "a Text child's data change updated it too");
+  style.remove();
+  assert_equals(style.sheet, null, "its removing step dropped the sheet");
+}, "HTML style: insertion, children changed and removing steps");
+
+test(t => {
+  const svg = document.createElementNS(SVG, "svg");
+  const style = document.createElementNS(SVG, "style");
+  svg.appendChild(style);
+  style.textContent = "rect { fill: red; }";
+  assert_equals(style.sheet, null, "detached: no sheet");
+  document.body.appendChild(svg);
+  t.add_cleanup(() => svg.remove());
+  assert_equals(style.sheet.cssRules.length, 1, "connected: a sheet");
+  style.appendChild(document.createTextNode("circle { fill: blue; }"));
+  assert_equals(style.sheet.cssRules.length, 2, "its children changed step updated it");
+  svg.remove();
+  assert_equals(style.sheet, null, "removed with its ancestor: no sheet");
+}, "SVG style: insertion, children changed and removing steps");
+
+test(t => {
+  const div = document.createElement("div");
+  div.textContent = "#c { color: red; }";
+  document.head.appendChild(div);
+  t.add_cleanup(() => div.remove());
+  assert_false("sheet" in div, "another element kind gets no style element steps");
+}, "the style steps run for no other kind");
+
+test(t => {
+  window.ran = [];
+  const holder = document.createElement("div");
+  const script = document.createElement("script");
+  script.textContent = "window.ran.push('a')";
+  holder.appendChild(script);
+  assert_array_equals(window.ran, [], "detached: not prepared");
+  document.body.appendChild(holder);
+  t.add_cleanup(() => holder.remove());
+  assert_array_equals(window.ran, ["a"], "connected: its post-connection step ran it");
+  document.body.appendChild(script);
+  assert_array_equals(window.ran, ["a"], "already started: inserting it again runs nothing");
+}, "HTML script: the post-connection step runs a script once it is connected");
+
+test(t => {
+  window.ran = [];
+  const script = document.createElement("script");
+  document.body.appendChild(script);
+  t.add_cleanup(() => script.remove());
+  assert_array_equals(window.ran, [], "an empty connected script prepares and returns");
+  script.appendChild(document.createTextNode("window.ran.push('b')"));
+  assert_array_equals(window.ran, ["b"], "its children changed step ran it once it had text");
+}, "HTML script: the children changed step runs a connected empty script given text");
+
+test(t => {
+  window.ran = [];
+  const script = document.createElement("script");
+  script.textContent = "window.ran.push('c')";
+  document.body.appendChild(script);
+  t.add_cleanup(() => script.remove());
+  assert_array_equals(window.ran, ["c"]);
+  const copy = script.cloneNode(true);
+  document.body.appendChild(copy);
+  t.add_cleanup(() => copy.remove());
+  assert_array_equals(window.ran, ["c"], "its cloning step copied already started: the copy does not run");
+  const fresh = document.createElement("script");
+  fresh.textContent = "window.ran.push('d')";
+  const freshCopy = fresh.cloneNode(true);
+  document.body.appendChild(freshCopy);
+  t.add_cleanup(() => freshCopy.remove());
+  assert_array_equals(window.ran, ["c", "d"], "a copy of a script that never started runs");
+}, "HTML script: the cloning step copies already started");
+</script>
