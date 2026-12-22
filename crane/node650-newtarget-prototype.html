@@ -1,0 +1,228 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A constructor reads NewTarget.prototype once, and its fallback is the interface prototype object of NewTarget's realm</title>
+<link rel="help" href="https://webidl.spec.whatwg.org/#internally-create-a-new-object-implementing-the-interface">
+<link rel="help" href="https://tc39.es/ecma262/#sec-getprototypefromconstructor">
+<link rel="help" href="https://tc39.es/ecma262/#sec-getfunctionrealm">
+<!-- GitHub #747. Where NewTarget's `prototype` is a getter or a Proxy trap AND its answer is no object, Crane reads it
+     again (docs/deviations.md): the counts below are for an answer that is an object, and the subtests of that case say
+     only what the made object's prototype is. -->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+// Each interface's own arguments, made anew for each construction.
+const constructions = {
+  Event: () => ["x"], CustomEvent: () => ["x", {detail: 1}], MouseEvent: () => ["x"], EventTarget: () => [],
+  Document: () => [], DocumentFragment: () => [], Text: () => ["a"], Comment: () => [], Range: () => [],
+  MutationObserver: () => [() => {}], ResizeObserver: () => [() => {}], IntersectionObserver: () => [() => {}],
+  AbortController: () => [], Headers: () => [], URL: () => ["about:blank"], Blob: () => [], FormData: () => [],
+  ReadableStream: () => [], TextDecoder: () => [], DOMException: () => ["m"],
+};
+// WebIDL's legacy factory functions make an object of another interface.
+const factories = {Image: "HTMLImageElement", Audio: "HTMLAudioElement", Option: "HTMLOptionElement"};
+for (const name in factories) constructions[name] = () => [];
+const interfaceOf = name => window[factories[name] || name];
+const originals = {}, prototypes = {};
+for (const name in constructions) {
+  originals[name] = window[name];
+  prototypes[name] = interfaceOf(name).prototype;
+}
+const make = (name, newTarget) => Reflect.construct(originals[name], constructions[name](), newTarget);
+
+// A NewTarget whose `prototype` counts its reads; `answer(n)` is what read n (from 1) gives.
+const kinds = {
+  getter(answer) {
+    const target = {reads: 0, newTarget: function () {}.bind()};
+    Object.defineProperty(target.newTarget, "prototype", {get() { return answer(++target.reads); }});
+    return target;
+  },
+  proxy(answer) {
+    const target = {reads: 0};
+    target.newTarget = new Proxy(function () {}, {get(t, key, receiver) {
+      return key === "prototype" ? answer(++target.reads) : Reflect.get(t, key, receiver);
+    }});
+    return target;
+  },
+};
+
+for (const name in constructions) {
+  for (const kind in kinds) {
+    test(() => {
+      const prototype = Object.create(prototypes[name]);
+      const target = kinds[kind](() => prototype);
+      const made = make(name, target.newTarget);
+      assert_equals(Object.getPrototypeOf(made), prototype, "the prototype");
+      assert_equals(target.reads, 1, "the reads");
+    }, `${name}: a ${kind} on NewTarget's prototype runs once`);
+
+    test(() => {
+      for (const value of [null, undefined, 7, "x", Symbol()]) {
+        const made = make(name, kinds[kind](() => value).newTarget);
+        assert_equals(Object.getPrototypeOf(made), prototypes[name], String(value));
+      }
+    }, `${name}: a ${kind} on NewTarget's prototype that gives no object`);
+  }
+
+  test(() => {
+    const parent = originals[name];
+    class Derived extends parent {}
+    const count = {reads: 0};
+    const Counted = new Proxy(Derived, {get(t, key, receiver) {
+      if (key === "prototype") count.reads++;
+      return Reflect.get(t, key, receiver);
+    }});
+    const made = Reflect.construct(Derived, constructions[name](), Counted);
+    assert_equals(Object.getPrototypeOf(made), Derived.prototype);
+    assert_equals(count.reads, 1);
+    assert_equals(Object.getPrototypeOf(new Derived(...constructions[name]())), Derived.prototype, "with new");
+  }, `${name}: a subclass's prototype is read once`);
+
+  test(() => {
+    const newTarget = function () {};
+    for (const value of [null, undefined, 7]) {
+      newTarget.prototype = value;
+      assert_equals(Object.getPrototypeOf(make(name, newTarget)), prototypes[name], String(value));
+    }
+    // A bound function has no `prototype` property at all.
+    const bound = function () {}.bind();
+    assert_false("prototype" in bound);
+    assert_equals(Object.getPrototypeOf(make(name, bound)), prototypes[name], "no such property");
+  }, `${name}: a NewTarget whose prototype is a data property with no object, or is missing`);
+
+  test(() => {
+    const newTarget = function () {};
+    newTarget.prototype = Object.prototype;
+    assert_equals(Object.getPrototypeOf(make(name, newTarget)), Object.prototype, "%Object.prototype%, a data property");
+    for (const kind in kinds)
+      assert_equals(Object.getPrototypeOf(make(name, kinds[kind](() => Object.prototype).newTarget)), Object.prototype, "%Object.prototype%, from a " + kind);
+    const bare = Object.create(null);
+    newTarget.prototype = bare;
+    assert_equals(Object.getPrototypeOf(make(name, newTarget)), bare, "an object with no prototype");
+    const target = kinds.getter(() => bare);
+    assert_equals(Object.getPrototypeOf(make(name, target.newTarget)), bare, "from a getter");
+    assert_equals(target.reads, 1, "its reads");
+  }, `${name}: NewTarget's prototype is %Object.prototype%, or an object with no prototype of its own`);
+}
+
+test(() => {
+  const first = Object.create(Event.prototype), second = Object.create(Event.prototype);
+  for (const kind in kinds) {
+    const changing = kinds[kind](n => n === 1 ? first : second);
+    assert_equals(Object.getPrototypeOf(make("Event", changing.newTarget)), first, kind);
+    const throwing = kinds[kind](n => { if (n > 1) throw new Error("a second read"); return first; });
+    assert_equals(Object.getPrototypeOf(make("Event", throwing.newTarget)), first, kind + ", throwing on a second read");
+  }
+}, "The first answer is the one used");
+
+test(() => {
+  for (const kind in kinds) {
+    const target = kinds[kind](n => { if (n > 1) throw new Error("a second read"); return null; });
+    assert_equals(Object.getPrototypeOf(make("Event", target.newTarget)), Event.prototype, kind);
+  }
+}, "What a second read throws is not the construction's");
+
+test(() => {
+  const sentinel = {name: "sentinel"};
+  for (const kind in kinds)
+    assert_throws_exactly(sentinel, () => make("Event", kinds[kind](() => { throw sentinel; }).newTarget), kind);
+}, "What the read throws is the construction's");
+
+test(() => {
+  let revocable = Proxy.revocable(function () {}, {get(t, key, receiver) {
+    if (key !== "prototype") return Reflect.get(t, key, receiver);
+    revocable.revoke();
+    return null;
+  }});
+  assert_throws_js(TypeError, () => make("Event", revocable.proxy));
+}, "GetFunctionRealm throws for a proxy its own prototype trap revoked");
+
+test(() => {
+  const made = make("Event", kinds.getter(() => null).newTarget);
+  assert_equals(made.type, "x");
+  assert_true(made instanceof Event);
+  const bare = function () {};
+  bare.prototype = Object.create(null);
+  const type = Object.getOwnPropertyDescriptor(Event.prototype, "type").get;
+  assert_equals(type.call(make("Event", bare)), "x");
+}, "The object implements the interface whatever its prototype");
+
+// The fallback is the interface prototype object itself, not what the global's property names now.
+for (const name of ["Event", "Headers", "MutationObserver", "Image"]) {
+  const property = factories[name] || name;
+  const swaps = {
+    "replaced": object => { object[property] = class Other {}; },
+    "a primitive": object => { object[property] = 1; },
+    "deleted": object => { delete object[property]; },
+    "a getter": object => Object.defineProperty(object, property, {configurable: true, get() { swaps.ran++; return class Other {}; }}),
+  };
+  for (const how in swaps) {
+    test(t => {
+      swaps.ran = 0;
+      const before = Object.getOwnPropertyDescriptor(window, property);
+      t.add_cleanup(() => Object.defineProperty(window, property, before));
+      swaps[how](window);
+      const newTarget = function () {};
+      newTarget.prototype = null;
+      assert_equals(Object.getPrototypeOf(make(name, newTarget)), prototypes[name], "the prototype");
+      assert_equals(swaps.ran, 0, "the page's getter ran");
+    }, `${name}: the fallback after the global's ${property} is ${how}`);
+  }
+}
+
+test(t => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  t.add_cleanup(() => frame.remove());
+  const realm = frame.contentWindow;
+  // The realm's interface objects are not looked at before the construction: the fallback must be the one it gives after.
+  for (const name of ["Event", "Headers", "MutationObserver", "Image"]) {
+    const property = factories[name] || name;
+    const inFrame = new realm.Function();
+    inFrame.prototype = null;
+    const targets = {
+      "a function": inFrame,
+      "bound here": Function.prototype.bind.call(inFrame),
+      "bound there": realm.Function.prototype.bind.call(inFrame),
+      "a proxy made here": new Proxy(inFrame, {}),
+      "a proxy of a bound function": new Proxy(inFrame.bind(), {}),
+      "a getter": Object.defineProperty(new realm.Function().bind(), "prototype", {get: () => null}),
+    };
+    const made = {};
+    for (const how in targets) made[how] = make(name, targets[how]);
+    const theirs = realm[property].prototype;
+    assert_not_equals(theirs, prototypes[name]);
+    for (const how in made) assert_equals(Object.getPrototypeOf(made[how]), theirs, `${name}: ${how}`);
+    // The realm's own %Object.prototype% is an object like any other.
+    inFrame.prototype = realm.Object.prototype;
+    assert_equals(Object.getPrototypeOf(make(name, inFrame)), realm.Object.prototype, `${name}: its %Object.prototype%`);
+    inFrame.prototype = Object.prototype;
+    assert_equals(Object.getPrototypeOf(make(name, inFrame)), Object.prototype, `${name}: this realm's %Object.prototype%`);
+    // And the page's changes to it move nothing.
+    inFrame.prototype = null;
+    realm[property] = class Other {};
+    assert_equals(Object.getPrototypeOf(make(name, inFrame)), theirs, `${name}: after the realm's property is replaced`);
+  }
+}, "The fallback is of GetFunctionRealm(NewTarget)");
+
+// HTML's own constructor steps, "HTML element constructors" 10 and 11.
+test(() => {
+  let answer = Object.create(HTMLElement.prototype), reads = 0;
+  const Target = new Proxy(function () {}, {get(t, key, receiver) {
+    if (key !== "prototype") return Reflect.get(t, key, receiver);
+    reads++;
+    return answer;
+  }});
+  customElements.define("node650-counted", Target);
+  reads = 0;
+  assert_equals(Object.getPrototypeOf(Reflect.construct(HTMLElement, [], Target)), answer);
+  assert_equals(reads, 1, "an object");
+  answer = null;
+  assert_equals(Object.getPrototypeOf(Reflect.construct(HTMLElement, [], Target)), HTMLElement.prototype);
+  answer = HTMLElement.prototype;
+  reads = 0;
+  assert_equals(Object.getPrototypeOf(Reflect.construct(HTMLElement, [], Target)), HTMLElement.prototype);
+  assert_equals(reads, 1, "the interface prototype object itself");
+}, "HTMLElement: a custom element's NewTarget");
+</script>
+</body>

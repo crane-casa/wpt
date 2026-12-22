@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>textContent makes a new Text wherever the page could tell</title>
+<link rel="help" href="https://dom.spec.whatwg.org/#string-replace-all">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/parsing.html#insert-a-character">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<div id="log"></div>
+<script>
+'use strict';
+// Crane writes the new string into the old Text when nothing can see the difference (GitHub #653).
+// Each test is one way to see it, so each must behave as "string replace all" says: a new Text.
+// The first two run before anything here makes an observer, a range or an iterator.
+function parent(t, name = 'p', text = 'old') {
+  const e = document.createElement(name);
+  e.textContent = text;
+  document.body.append(e);
+  t.add_cleanup(() => e.remove());
+  return e;
+}
+
+test(t => {
+  const p = parent(t);
+  for (const s of ['new', 'a longer string than any node keeps in itself'.repeat(3), '3', 'caf\u00e9 \u{1F600}', ' \n ', 'x']) {
+    p.textContent = s;
+    assert_equals(p.childNodes.length, 1);
+    assert_equals(p.firstChild.data, s);
+    assert_equals(p.firstChild.length, s.length);
+    assert_equals(p.lastChild, p.firstChild);
+    assert_equals(p.firstChild.parentNode, p);
+  }
+  p.textContent = '';
+  assert_equals(p.firstChild, null);
+}, 'The parent has one Text with the new data');
+
+test(t => {
+  const p = parent(t);
+  const text = p.firstChild;
+  p.textContent = 'new';
+  assert_not_equals(p.firstChild, text);
+  assert_equals(text.data, 'old');
+  assert_equals(text.parentNode, null);
+  assert_equals(text.isConnected, false);
+}, 'A Text script holds is replaced and keeps its data');
+
+test(t => {
+  const p = parent(t);
+  let heard = 0;
+  p.firstChild.addEventListener('ping', () => { heard++; });
+  p.textContent = 'new';
+  p.firstChild.dispatchEvent(new Event('ping'));
+  assert_equals(heard, 0);
+}, 'The new Text has no listener of the old one');
+
+test(t => {
+  const p = parent(t);
+  p.textContent = 'abc';
+  const outer = parent(t, 'div', '');
+  outer.dir = 'auto';
+  outer.append(p);
+  assert_equals(getComputedStyle(outer).direction, 'ltr');
+  p.textContent = '\u05d0\u05d1';
+  assert_equals(getComputedStyle(outer).direction, 'rtl');
+  assert_true(outer.matches(':dir(rtl)'));
+}, "An ancestor's auto direction follows the text");
+
+test(t => {
+  const host = parent(t, 'div');
+  const slot = document.createElement('slot');
+  host.attachShadow({mode: 'open'}).append(slot);
+  const text = slot.assignedNodes()[0];
+  assert_equals(text.data, 'old');
+  host.textContent = 'new';
+  assert_equals(slot.assignedNodes().length, 1);
+  assert_not_equals(slot.assignedNodes()[0], text);
+  assert_equals(slot.assignedNodes()[0].data, 'new');
+}, "A shadow host's new Text is assigned to its slot");
+
+test(t => {
+  const style = parent(t, 'style', '#ins653 { color: rgb(1, 2, 3); }');
+  const p = parent(t);
+  p.id = 'ins653';
+  assert_equals(getComputedStyle(p).color, 'rgb(1, 2, 3)');
+  const sheet = style.sheet;
+  style.textContent = '#ins653 { color: rgb(4, 5, 6); }';
+  assert_equals(getComputedStyle(p).color, 'rgb(4, 5, 6)');
+  assert_not_equals(style.sheet, sheet);
+}, 'A style element makes its sheet again');
+
+for (const [what, write] of [
+  ['data', p => { p.firstChild.data = 'new'; }],
+  ['textContent', p => { p.textContent = 'new'; }],
+]) {
+  test(t => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    t.add_cleanup(() => frame.remove());
+    const d = frame.contentDocument;
+    d.open();
+    d.write('<p>A');
+    assert_equals(d.querySelector('p').textContent, 'A');
+    write(d.querySelector('p'));
+    d.write('B');
+    d.write('C</p>');
+    d.close();
+    assert_equals(d.querySelector('p').textContent, 'newBC');
+    assert_equals(d.querySelector('p').childNodes.length, 1);
+  }, `The parser appends to the text script wrote with ${what} between two writes`);
+}
+
+test(t => {
+  const p = parent(t);
+  const range = document.createRange();
+  range.setStart(p, 1);
+  range.setEnd(p, 1);
+  p.textContent = 'new';
+  assert_equals(range.startOffset, 0);
+  assert_equals(range.endOffset, 0);
+  range.setStart(p.firstChild, 2);
+  p.textContent = 'newer';
+  assert_equals(range.startContainer, p);
+  assert_equals(range.startOffset, 0);
+}, 'A live range hears of the removal');
+
+test(t => {
+  const p = parent(t);
+  const iterator = document.createNodeIterator(p, NodeFilter.SHOW_TEXT);
+  const text = iterator.nextNode();
+  p.textContent = 'new';
+  assert_equals(iterator.referenceNode, p);
+  assert_not_equals(p.firstChild, text);
+}, 'A NodeIterator hears of the removal');
+
+promise_test(async t => {
+  const p = parent(t);
+  const observer = new MutationObserver(() => {});
+  observer.observe(p, {childList: true, characterData: true, subtree: true});
+  p.textContent = 'new';
+  const records = observer.takeRecords();
+  observer.disconnect();
+  assert_equals(records.length, 1);
+  assert_equals(records[0].type, 'childList');
+  assert_equals(records[0].removedNodes[0].data, 'old');
+  assert_equals(records[0].addedNodes[0], p.firstChild);
+}, 'A mutation observer gets one record with both Texts');
+</script>
