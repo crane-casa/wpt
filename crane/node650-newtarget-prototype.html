@@ -160,7 +160,7 @@ for (const name of ["Event", "Headers", "MutationObserver", "Image"]) {
     test(t => {
       swaps.ran = 0;
       const before = Object.getOwnPropertyDescriptor(window, property);
-      t.add_cleanup(() => Object.defineProperty(window, property, before));
+      t.add_cleanup(() => { Object.defineProperty(window, property, before); });
       swaps[how](window);
       const newTarget = function () {};
       newTarget.prototype = null;
