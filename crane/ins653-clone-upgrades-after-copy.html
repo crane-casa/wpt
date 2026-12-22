@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: a clone's custom elements run no script until the whole copy is made</title>
+<link rel="help" href="https://dom.spec.whatwg.org/#concept-node-clone">
+<link rel="help" href="https://dom.spec.whatwg.org/#concept-create-element">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<div id="source"><x-ins653-clone a="1"><span>inner</span></x-ins653-clone><p></p></div>
+<div id="host"><b>light</b></div>
+<script>
+"use strict";
+// GitHub #653 (lane ins653, [ruling ins653-7]): "clone a single node" creates an element with the
+// synchronous custom elements flag unset, so a defined custom element's copy is upgraded by a
+// reaction, which runs when cloneNode's [CEReactions] scope ends - after every copy is made and
+// appended, before cloneNode returns. No constructor or callback runs in the middle of a clone,
+// which is what lets Crane append a copy to its parent's copy without the steps that only script
+// could make act (pre-insert validity, adopt, a mutation record).
+
+const seen = [];
+
+function snapshot(kind, element) {
+  const parent = element.parentNode;
+  return {
+    kind,
+    element,
+    parent,
+    attribute: element.getAttribute("a"),
+    children: element.childNodes.length,
+    next: element.nextSibling ? element.nextSibling.localName : null,
+    siblings: parent ? parent.childNodes.length : -1,
+  };
+}
+
+class XClone extends HTMLElement {
+  static get observedAttributes() { return ["a"]; }
+  constructor() {
+    super();
+    seen.push(snapshot("constructor", this));
+  }
+  attributeChangedCallback() {
+    seen.push(snapshot("attributeChanged", this));
+  }
+  connectedCallback() {
+    seen.push(snapshot("connected", this));
+  }
+}
+customElements.define("x-ins653-clone", XClone);
+
+test(() => {
+  seen.length = 0;
+  const copy = document.getElementById("source").cloneNode(true);
+  assert_array_equals(seen.map(record => record.kind), ["constructor", "attributeChanged"],
+    "the upgrade and its attribute callback ran before cloneNode returned, and nothing else");
+  for (const record of seen) {
+    assert_equals(record.element, copy.firstChild, `${record.kind}: the copy`);
+    assert_true(record.element instanceof XClone, `${record.kind}: upgraded`);
+    assert_equals(record.parent, copy, `${record.kind}: already in its parent's copy`);
+    assert_equals(record.attribute, "1", `${record.kind}: its attribute copied`);
+    assert_equals(record.children, 1, `${record.kind}: its child copied`);
+    assert_equals(record.next, "p", `${record.kind}: its following sibling copied`);
+    assert_equals(record.siblings, 2, `${record.kind}: its parent's copy complete`);
+  }
+  assert_false(copy.isConnected);
+}, "a custom element in a deep clone is upgraded once the whole copy is made");
+
+test(t => {
+  const host = document.getElementById("host");
+  const shadow = host.attachShadow({ mode: "open", clonable: true });
+  shadow.innerHTML = '<x-ins653-clone a="2"><i></i></x-ins653-clone><slot></slot>';
+  seen.length = 0;
+  const copy = host.cloneNode(false);
+  assert_array_equals(seen.map(record => record.kind), ["constructor", "attributeChanged"]);
+  const shadow_copy = copy.shadowRoot;
+  assert_not_equals(shadow_copy, null, "the clonable shadow root was copied");
+  for (const record of seen) {
+    assert_equals(record.parent, shadow_copy, `${record.kind}: already in the shadow root's copy`);
+    assert_equals(record.attribute, "2");
+    assert_equals(record.children, 1);
+    assert_equals(record.next, "slot", `${record.kind}: the slot after it copied`);
+  }
+  assert_equals(copy.firstChild, null, "a shallow clone copies no light child");
+}, "a custom element in a clonable shadow root's copy is upgraded once the copy is made");
+
+test(() => {
+  const source = document.getElementById("source");
+  const template = document.createElement("template");
+  template.content.appendChild(source.cloneNode(true));
+  seen.length = 0;
+  const copy = template.cloneNode(true);
+  assert_array_equals(seen, [], "template contents' copies have no browsing context: never upgraded");
+  const div = copy.content.firstChild;
+  assert_equals(div.localName, "div");
+  assert_equals(div.ownerDocument, copy.content.ownerDocument);
+  assert_equals(div.firstChild.localName, "x-ins653-clone");
+  assert_false(div.firstChild instanceof XClone);
+  assert_equals(div.firstChild.firstChild.localName, "span");
+  assert_equals(div.firstChild.firstChild.ownerDocument, copy.content.ownerDocument);
+}, "a template's clone copies its contents into the copy's contents, none of them upgraded");
+</script>

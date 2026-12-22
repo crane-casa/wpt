@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: a popover's removing steps run in a document whose top layer was used</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/popover.html#the-popover-attribute">
+<link rel="help" href="https://html.spec.whatwg.org/multipage/infrastructure.html#dom-trees">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+"use strict";
+// GitHub #653 (lane ins653, [rulings ins653-10, -14]): the popover removing steps return at once
+// in a document whose top layer was never used (its sticky top_layer_seen bit). Showing a popover
+// uses the top layer, so from then on every removal must run the steps again: a showing popover
+// that is removed is hidden, and one shown and hidden before can be shown, removed and hidden again.
+
+function makePopover(t, kind = "auto") {
+  const popover = document.createElement("div");
+  popover.popover = kind;
+  popover.textContent = "popover";
+  document.body.appendChild(popover);
+  t.add_cleanup(() => { if (popover.matches(":popover-open")) popover.hidePopover(); popover.remove(); });
+  return popover;
+}
+
+test(t => {
+  const popover = makePopover(t);
+  popover.showPopover();
+  assert_true(popover.matches(":popover-open"), "shown");
+  popover.remove();
+  assert_false(popover.matches(":popover-open"), "its removing steps hid it");
+  document.body.appendChild(popover);
+  assert_false(popover.matches(":popover-open"), "re-inserted, it stays hidden");
+}, "a showing popover that is removed is hidden");
+
+test(t => {
+  const popover = makePopover(t);
+  popover.showPopover();
+  popover.hidePopover();
+  assert_false(popover.matches(":popover-open"), "hidden");
+  popover.remove();
+  document.body.appendChild(popover);
+  popover.showPopover();
+  assert_true(popover.matches(":popover-open"), "shown again after a removal");
+  popover.remove();
+  assert_false(popover.matches(":popover-open"), "and hidden again by the next removal");
+}, "a popover shown, hidden and removed still has its removing steps run on its next removal");
+
+test(t => {
+  const outer = makePopover(t);
+  const inner = document.createElement("div");
+  inner.popover = "auto";
+  outer.appendChild(inner);
+  outer.showPopover();
+  inner.showPopover();
+  assert_true(outer.matches(":popover-open") && inner.matches(":popover-open"), "both shown");
+  outer.remove();
+  assert_false(outer.matches(":popover-open"), "the removed popover is hidden");
+  assert_false(inner.matches(":popover-open"), "and so is the popover inside it");
+}, "removing a showing popover hides the showing popover it contains");
+</script>

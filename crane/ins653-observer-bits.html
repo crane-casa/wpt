@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Crane: mutation records reach observers registered late, carried by adoption, or transient</title>
+<link rel="help" href="https://dom.spec.whatwg.org/#queueing-a-mutation-record">
+<link rel="help" href="https://dom.spec.whatwg.org/#concept-node-remove">
+<link rel="help" href="https://dom.spec.whatwg.org/#concept-node-adopt">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+"use strict";
+// GitHub #653 (lane ins653, [rulings ins653-8, -9]): Crane asks a node document's bit before it
+// looks for observers ("a MutationObserver was registered on one of my nodes"), as Blink's and
+// WebKit's Document::hasMutationObserversOfType do. Each case is one where a bit set too late, or
+// not carried, would lose a record.
+
+function freshDocument() {
+  return document.implementation.createHTMLDocument("");
+}
+
+promise_test(async () => {
+  const other = freshDocument();
+  const target = other.body.appendChild(other.createElement("div"));
+  const late = [];
+  const lateObserver = new MutationObserver(records => late.push(...records));
+  const first = new MutationObserver(() => {
+    // Registered from inside another observer's callback, on a document no observer watched.
+    lateObserver.observe(target, { childList: true });
+    target.appendChild(other.createElement("p"));
+  });
+  const trigger = document.body.appendChild(document.createElement("div"));
+  first.observe(trigger, { attributes: true });
+  trigger.setAttribute("data-x", "1");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  first.disconnect();
+  lateObserver.disconnect();
+  trigger.remove();
+  assert_equals(late.length, 1, "the late observer's record");
+  assert_equals(late[0].type, "childList");
+  assert_equals(late[0].target, target);
+  assert_equals(late[0].addedNodes[0].localName, "p");
+}, "an observer registered from a MutationObserver callback gets the records of its document's next mutation");
+
+test(() => {
+  const host = document.body.appendChild(document.createElement("section"));
+  const observer = new MutationObserver(() => {});
+  observer.observe(host, { childList: true, subtree: true });
+  const other = freshDocument();
+  // The subtree, with its registered observer, moves to a document no observer watched.
+  other.body.appendChild(host);
+  host.appendChild(other.createElement("span"));
+  const records = observer.takeRecords();
+  observer.disconnect();
+  assert_equals(records.length, 1, "the adopted subtree's record");
+  assert_equals(records[0].target, host);
+  assert_equals(records[0].addedNodes[0].localName, "span");
+}, "an adopted subtree's registered observer gets the records of its mutations in the new document");
+
+test(() => {
+  const parent = document.body.appendChild(document.createElement("div"));
+  const child = parent.appendChild(document.createElement("div"));
+  const observer = new MutationObserver(() => {});
+  observer.observe(parent, { childList: true, subtree: true });
+  // Removal gives the child a transient registered observer (DOM remove step 15), which lasts until
+  // the observer's callback runs; adoption takes it to a document no observer watched.
+  child.remove();
+  const other = freshDocument();
+  other.body.appendChild(child);
+  child.appendChild(other.createElement("b"));
+  const records = observer.takeRecords();
+  observer.disconnect();
+  parent.remove();
+  assert_equals(records.length, 2, "the removal's record and the transient observer's");
+  assert_equals(records[0].target, parent);
+  assert_equals(records[0].removedNodes[0], child);
+  assert_equals(records[1].target, child);
+  assert_equals(records[1].addedNodes[0].localName, "b");
+}, "a transient registered observer carried into another document gets the records of its subtree");
+</script>
