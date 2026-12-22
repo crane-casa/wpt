@@ -2,14 +2,16 @@
 """
 Crane Browser - WebDriver product for wptrunner
 
-Crane is a Zig-based browser that implements WebDriver protocol directly.
-The crane executable functions as both browser and WebDriver server.
+crane-webdriver is the browser as a WebDriver server: it is what this product
+starts. crane, built beside it, is the command line browser, and takes no port.
 """
+
+import os
 
 from .base import (WebDriverBrowser,  # noqa: F401
                    get_timeout_multiplier)  # noqa: F401
 from ..executors import executor_kwargs as base_executor_kwargs
-from ..executors.base import WdspecExecutor  # noqa: F401
+from ..executors.base import PytestExecutor  # noqa: F401
 from ..executors.executorwebdriver import (WebDriverTestharnessExecutor,  # noqa: F401
                                            WebDriverRefTestExecutor,  # noqa: F401
                                            WebDriverCrashtestExecutor)  # noqa: F401
@@ -26,33 +28,35 @@ __wptrunner__ = {
     "executor": {
         "testharness": "WebDriverTestharnessExecutor",
         "reftest": "WebDriverRefTestExecutor",
-        "wdspec": "WdspecExecutor",
+        "wdspec": "PytestExecutor",
         "crashtest": "WebDriverCrashtestExecutor"
     }
 }
 
 
 def check_args(**kwargs):
-    # Crane's binary IS the webdriver, so we just need the binary
-    # If no binary specified, we'll try to find it in the build directory
+    # With no binary given, the server a build leaves in zig-out/bin is used.
     pass
 
 
+def server_beside(binary):
+    """The WebDriver server for `binary`: the crane-webdriver in its directory,
+    or `binary` itself where there is none - it is one, by another name."""
+    server = os.path.join(os.path.dirname(binary), "crane-webdriver")
+    return server if os.path.exists(server) else binary
+
+
 def browser_kwargs(logger, test_type, run_info_data, config, **kwargs):
-    # For Crane, the binary is the WebDriver server
     binary = kwargs.get("binary")
     webdriver_binary = kwargs.get("webdriver_binary")
 
-    # If webdriver_binary not specified but binary is, use binary as webdriver
-    if webdriver_binary is None and binary is not None:
-        webdriver_binary = binary
-
-    # Default to zig-out/bin/crane if nothing specified
     if webdriver_binary is None:
-        import os
-        default_path = os.path.join(os.getcwd(), "zig-out", "bin", "crane")
-        if os.path.exists(default_path):
-            webdriver_binary = default_path
+        if binary is not None:
+            webdriver_binary = server_beside(binary)
+        else:
+            built = os.path.join(os.getcwd(), "zig-out", "bin", "crane-webdriver")
+            if os.path.exists(built):
+                webdriver_binary = built
 
     return {
         "binary": binary,
@@ -64,10 +68,7 @@ def browser_kwargs(logger, test_type, run_info_data, config, **kwargs):
 def executor_kwargs(logger, test_type, test_environment, run_info_data,
                     **kwargs):
     executor_kwargs = base_executor_kwargs(test_type, test_environment, run_info_data, **kwargs)
-    executor_kwargs["capabilities"] = {
-        "browserName": "crane",
-        "browserVersion": "0.1.0",
-    }
+    executor_kwargs["capabilities"] = {"browserName": "crane"}
     return executor_kwargs
 
 
@@ -80,10 +81,16 @@ def env_extras(**kwargs):
 
 
 class CraneBrowser(WebDriverBrowser):
-    """Crane browser controlled via its built-in WebDriver server."""
+    """crane-webdriver, driven over WebDriver."""
+
+    def restart_on_test_type_change(self, new_test_type, old_test_type):
+        # wdspec tests use a protocol class of their own.
+        return "wdspec" in (old_test_type, new_test_type)
 
     def make_command(self):
-        """Build command to start Crane with WebDriver server."""
-        cmd = [self.webdriver_binary, "--port", str(self.port)]
-        cmd.extend(self.webdriver_args)
-        return cmd
+        # --enable-test-utils: the TestUtils namespace, whose gc() is what
+        # common/gc.js collects with (Chromium's run_wpt_tests passes
+        # --js-flags=--expose-gc, Firefox's WPT profile sets
+        # dom.testing.testutils.enabled). Off in a crane-webdriver not asked.
+        return [self.webdriver_binary, "--port", str(self.port),
+                "--enable-test-utils"] + self.webdriver_args

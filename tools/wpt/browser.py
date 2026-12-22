@@ -2482,15 +2482,20 @@ class Crane(Browser):
         if binary:
             return binary
         # Try default zig build output location
-        import os
         default_path = os.path.join(os.getcwd(), "zig-out", "bin", "crane")
         if os.path.exists(default_path):
             return default_path
         return None
 
     def find_webdriver(self, venv_path=None, channel=None):
-        # Crane's binary IS the WebDriver server
-        return self.find_binary(venv_path, channel)
+        # The WebDriver server is a program of its own, built beside crane
+        server = which("crane-webdriver")
+        if server:
+            return server
+        default_path = os.path.join(os.getcwd(), "zig-out", "bin", "crane-webdriver")
+        if os.path.exists(default_path):
+            return default_path
+        return None
 
     def install_webdriver(self, dest=None, channel=None, browser_binary=None):
         raise NotImplementedError
