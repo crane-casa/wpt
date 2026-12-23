@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Opaque-response blocking lets a cross-origin video through by its container, whatever its brands</title>
+<link rel=help href="https://github.com/whatwg/fetch/pull/1755">
+<link rel=help href="https://github.com/whatwg/mimesniff/pull/219">
+<script src=/resources/testharness.js></script>
+<script src=/resources/testharnessreport.js></script>
+<body>
+<script>
+const other = "http://{{hosts[alt][]}}:{{ports[http][0]}}";
+function load(t, url) {
+  const video = document.createElement("video");
+  t.add_cleanup(() => video.remove());
+  video.muted = true;
+  const ended = new Promise(resolve => {
+    video.onloadedmetadata = () => resolve("loadedmetadata");
+    video.onerror = () => resolve("error");
+  });
+  video.src = url;
+  document.body.append(video);
+  return ended;
+}
+// Each with the brands of its ftyp box: the major one, and those it lists.
+for (const [file, brands] of [
+  ["/media/movie_5.mp4", "isom: isom, avc1"],
+  ["/media/A4.mp4", "isom: isom, avc1"],
+  ["/css/css-ui/support/test.mp4", "iso5: avc1, iso5, dash"],
+  ["/media/test-1s.mp4", "isom: isom, iso2, avc1, mp41"],
+  ["/media/test.mp4", "mp42: mp42, avc1"],
+]) {
+  promise_test(async t => {
+    assert_equals(await load(t, file), "loadedmetadata", "from its own origin");
+    assert_equals(await load(t, other + file), "loadedmetadata", "from another one");
+  }, `${file} (${brands})`);
+}
+for (const file of ["/fetch/orb/resources/data.json", "/common/blank.html"]) {
+  promise_test(async t => {
+    assert_equals(await load(t, other + file), "error");
+  }, `${file} from another origin is no video`);
+}
+</script>
