@@ -7,8 +7,8 @@
 <script src="/resources/testharnessreport.js"></script>
 <body>
 <script>
-// A navigation from an iframe's initial about:blank document to a
-// same-origin URL keeps the Window ("create and initialize a Document
+// The same-origin page that an iframe is on its way to gets the Window of the
+// iframe's initial about:blank document ("create and initialize a Document
 // object" reuses it) and replaces the document. The replaced document is
 // destroyed - its browsing context set to null - so its defaultView answers
 // null, and once script drops it nothing keeps it: Blink detaches it and the
@@ -21,23 +21,31 @@ async function collect(t) {
   await new Promise(r => t.step_timeout(r, 0));
 }
 
+function frameOnItsWay(t) {
+  const frame = document.createElement("iframe");
+  t.add_cleanup(() => frame.remove());
+  frame.src = "/common/blank.html";
+  const loaded = new Promise(r => frame.onload = r);
+  document.body.appendChild(frame);
+  frame.contentWindow.r2Kept = true;
+  return { frame, loaded };
+}
+
 // Made in a function of its own, so no register of the async test function
 // still holds the replaced document.
-function navigateAway(frame) {
+function initialDocumentOf(frame) {
   const initial = frame.contentDocument;
+  assert_equals(initial.URL, "about:blank", "the frame is on its way");
   initial.r2Expando = "initial";
-  const ref = new WeakRef(initial);
-  const loaded = new Promise(r => frame.onload = r);
-  frame.src = "/common/blank.html";
-  return { ref, loaded };
+  return new WeakRef(initial);
 }
 
 promise_test(async t => {
   assert_true(!!(self.TestUtils && TestUtils.gc), "TestUtils.gc is available");
-  const frame = document.body.appendChild(document.createElement("iframe"));
-  t.add_cleanup(() => frame.remove());
-  const { ref, loaded } = navigateAway(frame);
+  const { frame, loaded } = frameOnItsWay(t);
+  const ref = initialDocumentOf(frame);
   await loaded;
+  assert_true(frame.contentWindow.r2Kept, "the frame has the same Window");
   assert_not_equals(frame.contentDocument, ref.deref(), "the frame has a new document");
   await collect(t);
   assert_equals(ref.deref(), undefined, "the replaced initial document is collected");
@@ -45,12 +53,10 @@ promise_test(async t => {
 }, "a replaced initial about:blank document goes once script drops it");
 
 promise_test(async t => {
-  const frame = document.body.appendChild(document.createElement("iframe"));
-  t.add_cleanup(() => frame.remove());
+  const { frame, loaded } = frameOnItsWay(t);
   const initial = frame.contentDocument;
-  const loaded = new Promise(r => frame.onload = r);
-  frame.src = "/common/blank.html";
   await loaded;
+  assert_true(frame.contentWindow.r2Kept, "the frame has the same Window");
   await collect(t);
   assert_not_equals(frame.contentDocument, initial, "the frame has a new document");
   assert_equals(initial.defaultView, null, "a destroyed document has no browsing context, so no defaultView");

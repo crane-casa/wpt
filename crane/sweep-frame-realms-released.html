@@ -30,10 +30,11 @@ function navigate(frame, url) {
 promise_test(async () => {
   let frame = document.createElement("iframe");
   document.body.appendChild(frame);
-  // From the initial about:blank to a same-origin document: the Window is
-  // kept (HTML "create and initialize a Document object" step 6).
+  // The frame stayed at its initial about:blank, so its first page has a new
+  // realm too (crane/nav-new-window-per-navigation.html).
   await navigate(frame, "/common/blank.html?1");
-  // From there, every navigation makes a new realm (step 7).
+  // Every navigation makes a new realm (HTML "create and initialize a
+  // Document object" step 7).
   await navigate(frame, "/common/blank.html?2");
   const second = new WeakRef(frame.contentWindow.Array);
   await navigate(frame, "/common/blank.html?3");

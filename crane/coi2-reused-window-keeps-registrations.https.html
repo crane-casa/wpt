@@ -2,9 +2,11 @@
 <meta charset=utf-8>
 <title>A Window a navigation reuses keeps its ReportingObserver registrations and its BroadcastChannels</title>
 <!--
-  An iframe's initial about:blank document and the same-origin document it
-  navigates to share one Window (HTML "create and initialize a Document
-  object" step 6). The Reporting spec keeps the registered reporting observer
+  The initial about:blank document of an iframe on its way to its first page
+  and that page, when it is same origin, share one Window (HTML "create and
+  initialize a Document object" step 6; one that the frame stayed at shares its
+  Window with no other document, crane/nav-new-window-per-navigation.html).
+  The Reporting spec keeps the registered reporting observer
   list on that global, and Blink ends a ReportingObserver only when its
   ExecutionContext is destroyed, which a reused LocalDOMWindow never is. So
   an observer of that Window - registered by the new document, or by the
@@ -69,14 +71,14 @@ parallel_promise_test(async t => {
 parallel_promise_test(async t => {
   const frame = document.createElement('iframe');
   t.add_cleanup(() => frame.remove());
+  frame.src = COEP_PAGE;
+  const load = loaded(frame);
   document.body.appendChild(frame);
   const w = frame.contentWindow;
   w.reusedWindowMarker = 'the initial about:blank Window';
   const result = new Promise(resolve => {
     register(w, reports => resolve(reports.map(r => r.body.type)));
   });
-  const load = loaded(frame);
-  frame.src = COEP_PAGE;
   await load;
   // An expando lives on the Window, not on its WindowProxy: still there,
   // the new document has the about:blank's Window.
@@ -112,6 +114,8 @@ parallel_promise_test(async t => {
 parallel_promise_test(async t => {
   const frame = document.createElement('iframe');
   t.add_cleanup(() => frame.remove());
+  frame.src = COEP_PAGE;
+  const load = loaded(frame);
   document.body.appendChild(frame);
   const w = frame.contentWindow;
   w.reusedWindowMarker = 'the initial about:blank Window';
@@ -120,8 +124,6 @@ parallel_promise_test(async t => {
     const channel = new w.BroadcastChannel(name);
     channel.onmessage = e => resolve(e.data);
   });
-  const load = loaded(frame);
-  frame.src = COEP_PAGE;
   await load;
   assert_equals(w.reusedWindowMarker, 'the initial about:blank Window', 'the navigation reused the Window');
   await garbageCollect();

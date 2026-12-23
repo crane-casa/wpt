@@ -70,18 +70,42 @@ promise_test(async t => {
 
 // The sweep's path: a popup whose replaced document held an iframe, closed
 // after a collection - "definitely close" walks the popup's navigables.
-promise_test(async t => {
-  const w = window.open("about:blank", "_blank");
-  t.add_cleanup(() => w.close());
-  w.document.body.append(w.document.createElement("iframe"));
-  assert_equals(w.length, 1, "the initial document's iframe");
-  const loaded = new Promise(resolve => w.addEventListener("load", resolve, { once: true }));
-  w.location.href = "/common/blank.html";
-  await loaded;
+async function closesAfterCollection(w) {
   await collectTwice();
   w.close();
   await new Promise(r => step_timeout(r, 100));
   assert_true(w.closed, "closed");
   assert_equals(w.length, 0, "length");
+}
+
+promise_test(async t => {
+  const w = window.open("about:blank", "_blank");
+  t.add_cleanup(() => w.close());
+  w.document.body.append(w.document.createElement("iframe"));
+  assert_equals(w.length, 1, "the initial document's iframe");
+  // The popup stayed at its about:blank, so its page has a Window of its own,
+  // in Chrome, Firefox and Safari too (crane-casa/crane#889): a listener on
+  // this one does not hear the page's load.
+  w.location.href = "/common/blank.html";
+  await t.step_wait(() => w.location.pathname === "/common/blank.html" && w.document.readyState === "complete",
+    "the popup's page");
+  await closesAfterCollection(w);
 }, "closing a popup after its replaced document's iframe was collected");
+
+// The same for the about:blank of a popup on its way to its first page, which
+// lends the page its Window: the Window stays, the frames of its first
+// document do not.
+promise_test(async t => {
+  const w = window.open("/common/blank.html", "_blank");
+  t.add_cleanup(() => w.close());
+  assert_equals(w.document.URL, "about:blank", "the popup is on its way");
+  w.document.body.append(w.document.createElement("iframe"));
+  assert_equals(w.length, 1, "the initial document's iframe");
+  w.initialDocumentsWindow = true;
+  await new Promise(resolve => w.addEventListener("load", resolve, { once: true }));
+  assert_equals(w.location.pathname, "/common/blank.html");
+  assert_true(w.initialDocumentsWindow, "the page has the about:blank's Window");
+  assert_equals(w.length, 0, "and none of its frames");
+  await closesAfterCollection(w);
+}, "closing a popup whose Window was its about:blank's, after that document's iframe was collected");
 </script>

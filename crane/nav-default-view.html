@@ -34,12 +34,13 @@ promise_test(async t => {
 
 promise_test(async t => {
   const f = document.createElement("iframe");
+  f.src = "resources/nav-probe.html?same-origin";
+  const load = loaded(f);
   document.body.appendChild(f);
   t.add_cleanup(() => f.remove());
   const initial = f.contentDocument;
+  assert_equals(initial.URL, "about:blank", "the frame is on its way");
   assert_equals(initial.defaultView, f.contentWindow);
-  const load = loaded(f);
-  f.src = "resources/nav-probe.html?same-origin";
   await load;
   assert_equals(initial.defaultView, null,
     "the initial about:blank document, whose Window the new document took over");

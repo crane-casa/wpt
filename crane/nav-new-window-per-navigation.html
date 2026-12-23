@@ -39,28 +39,52 @@ promise_test(async t => {
   assert_equals(d1.defaultView, null, "the old document has no browsing context");
 }, "a navigation from a loaded document makes a new Window; the WindowProxy stays");
 
+// A frame on its way to its first page has the initial about:blank until that
+// page is there, and the about:blank lends the page its Window.
 promise_test(async t => {
   const f = document.createElement("iframe");
+  f.src = "resources/nav-probe.html?same-origin";
+  const load = loaded(f);
   document.body.appendChild(f);
   t.add_cleanup(() => f.remove());
   const initial = f.contentWindow;
+  assert_equals(initial.document.URL, "about:blank", "the frame is on its way");
   initial.expando = "initial about:blank";
-  const load = loaded(f);
-  f.src = "resources/nav-probe.html?same-origin";
   await load;
   assert_equals(f.contentWindow, initial);
+  assert_equals(f.contentWindow.probeSearch, "?same-origin");
   assert_equals(f.contentWindow.expando, "initial about:blank",
     "the initial about:blank document's Window is reused for a same-origin document");
 }, "the initial about:blank Window is kept for a same-origin navigation");
 
+// One that the frame stayed at does not: a departure from the text of HTML,
+// which Chrome, Firefox and Safari all make (crane-casa/crane#889, the
+// repository's docs/deviations.md).
 promise_test(async t => {
   const f = document.createElement("iframe");
   document.body.appendChild(f);
   t.add_cleanup(() => f.remove());
+  const stayed = f.contentWindow;
+  stayed.expando = "initial about:blank";
+  let heard = 0;
+  stayed.addEventListener("load", () => ++heard);
+  const load = loaded(f);
+  f.src = "resources/nav-probe.html?after-a-stay";
+  await load;
+  assert_equals(f.contentWindow, stayed, "the WindowProxy keeps its identity");
+  assert_equals(f.contentWindow.probeSearch, "?after-a-stay");
+  assert_equals(f.contentWindow.expando, undefined, "which reaches a new Window");
+  assert_equals(heard, 0, "the about:blank's listeners do not hear the page");
+}, "an about:blank that a frame stayed at gives its Window to no other document");
+
+promise_test(async t => {
+  const f = document.createElement("iframe");
+  f.src = "data:text/html,<p>opaque";
+  const load = loaded(f);
+  document.body.appendChild(f);
+  t.add_cleanup(() => f.remove());
   const initial = f.contentWindow;
   initial.expando = "initial about:blank";
-  const load = loaded(f);
-  f.src = "data:text/html,<p>opaque";
   await load;
   assert_equals(f.contentWindow, initial, "the WindowProxy keeps its identity");
   let seen;

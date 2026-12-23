@@ -101,19 +101,29 @@ promise_test(async t => {
   d.close();
 }, "a frame of a navigated-away document: document.open erases its Window's listeners after collections");
 
-promise_test(async t => {
-  // The outer frame stays on its initial about:blank, an inner iframe is
-  // inserted into it, then the outer frame navigates same-origin: the outer
-  // Window is kept for the next document (HTML "create and initialize a
-  // Document object" step 6), so no realm replacement detaches the inner
-  // frame's realm - its navigable's destruction must.
-  const frame = document.body.appendChild(document.createElement("iframe"));
+// A frame on its way to a same-origin page: the Window of its initial
+// about:blank is kept for that page (HTML "create and initialize a Document
+// object" step 6; crane/nav-new-window-per-navigation.html).
+function frameOnItsWay(t, url) {
+  const frame = document.createElement("iframe");
   t.add_cleanup(() => frame.remove());
+  const loaded = load(frame, url);
+  document.body.appendChild(frame);
+  assert_equals(frame.contentDocument.URL, "about:blank", "the frame is on its way");
+  return { frame, loaded };
+}
+
+promise_test(async t => {
+  // An inner iframe is inserted into the outer frame's initial about:blank,
+  // whose Window the outer frame's page then gets: no realm replacement
+  // detaches the inner frame's realm - its navigable's destruction must.
+  const { frame, loaded } = frameOnItsWay(t, "/common/blank.html");
   const outer = frame.contentWindow;
+  outer.flk4Kept = true;
   const inner = frame.contentDocument.body.appendChild(frame.contentDocument.createElement("iframe"));
   const w = inner.contentWindow, d = w.document;
-  await load(frame, "/common/blank.html");
-  assert_equals(frame.contentWindow, outer, "the outer Window was kept for the next document");
+  await loaded;
+  assert_true(frame.contentWindow.flk4Kept, "the outer Window was kept for the next document");
   await settle(t);
   assertWindowAnswers(w, d, "after the outer navigation and collections");
 }, "a frame of an initial about:blank the navigation kept the Window of: its WindowProxy answers after collections");
@@ -183,12 +193,11 @@ promise_test(async t => {
 
 promise_test(async t => {
   assert_true(!!(self.TestUtils && TestUtils.gc), "TestUtils.gc is available");
-  const frame = document.body.appendChild(document.createElement("iframe"));
-  t.add_cleanup(() => frame.remove());
+  const { frame, loaded } = frameOnItsWay(t, "/common/blank.html");
   const inner = frame.contentDocument.body.appendChild(frame.contentDocument.createElement("iframe"));
   const ref = new WeakRef(inner.contentWindow.Array);
   inner.contentWindow.flk4 = 1;
-  await load(frame, "/common/blank.html");
+  await loaded;
   await settle(t);
   assert_equals(ref.deref(), undefined, "the inner frame's realm was collected");
 }, "a frame of an initial about:blank the navigation kept the Window of: its realm is collected once script holds nothing of it");

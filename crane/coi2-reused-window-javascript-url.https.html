@@ -3,11 +3,12 @@
 <title>A Window a javascript: URL's document reuses keeps the ReportingObserver registered on it</title>
 <!--
   This page requires CORP of what it embeds (its .headers), and so does an
-  iframe's initial about:blank, whose policy container is this page's. A
-  javascript: URL navigation of that frame makes a document of the String it
-  returns, which keeps the replaced document's policy container ("evaluate a
-  javascript: URL" step 12) and its Window ("create and initialize a Document
-  object" step 6: the initial about:blank is same origin with it). An
+  iframe's initial about:blank, whose policy container is this page's. When the
+  iframe's src is a javascript: URL, that navigation makes a document of the
+  String it returns, which keeps the replaced document's policy container
+  ("evaluate a javascript: URL" step 12) and its Window ("create and initialize
+  a Document object" step 6: the initial about:blank is same origin with it, and
+  the frame is on its way to its first document). An
   observer registered on the about:blank before the navigation is still
   registered with that Window, and kept by it through a collection: it hears
   the "corp" report of a cross-origin child the frame cannot embed (lane coi2
@@ -24,14 +25,14 @@ promise_test(async t => {
   const {REMOTE_ORIGIN} = get_host_info();
   const frame = document.createElement('iframe');
   t.add_cleanup(() => frame.remove());
+  frame.src = "javascript:'<!doctype html><body>a javascript: URL\\'s document</body>'";
+  const load = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
   document.body.appendChild(frame);
   const w = frame.contentWindow;
   w.reusedWindowMarker = 'the initial about:blank Window';
   const heard = new Promise(resolve => {
     new w.ReportingObserver(reports => resolve(reports.map(r => r.body.type))).observe();
   });
-  const load = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
-  frame.src = "javascript:'<!doctype html><body>a javascript: URL\\'s document</body>'";
   await load;
   assert_equals(w.reusedWindowMarker, 'the initial about:blank Window', 'the navigation reused the Window');
   await garbageCollect();

@@ -12,10 +12,13 @@
 // global, as Blink's [CachedAccessor=kWindowDocument] and Gecko's
 // [StoreInSlot] do, so a read never runs the getter. HTML "create and
 // initialize a Document object" reuses the Window of an initial about:blank
-// document for a same-origin navigation and sets that Window's associated
-// Document to the new one: what the realm keeps must follow it.
+// document for the same-origin page that the frame is on its way to, and sets
+// that Window's associated Document to the new one: what the realm keeps must
+// follow it.
 promise_test(async t => {
   const iframe = document.createElement("iframe");
+  iframe.srcdoc = "<p id=docfast1-new>new";
+  const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
   document.body.append(iframe);
   t.add_cleanup(() => iframe.remove());
   const win = iframe.contentWindow;
@@ -25,8 +28,6 @@ promise_test(async t => {
   const readInFrame = win.eval("() => document");
   const readWindowDocument = win.eval("() => window.document");
   assert_equals(readInFrame(), blank);
-  const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
-  iframe.srcdoc = "<p id=docfast1-new>new";
   await loaded;
   assert_equals(iframe.contentWindow, win, "the same Window (same origin: reused)");
   const current = iframe.contentDocument;
