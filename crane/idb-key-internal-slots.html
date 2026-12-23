@@ -57,13 +57,26 @@ test(() => {
   assert_equals(inheritedGets, 0);
 }, 'An inherited index does not fill a hole in an array key');
 
+// "Convert a value to a key" keeps every array it meets in `seen`, which is there to find an array that is in itself. No browser
+// refuses one that only stands twice: Blink and WebKit take an array out of the set when its entries are done, and Firefox has
+// no set. Crane does as Blink and WebKit do (docs/deviations.md).
 test(() => {
   const repeated = [7];
-  assert_throws_dom('DataError', () => IDBKeyRange.only([repeated, repeated]));
+  const lower = IDBKeyRange.only([repeated, repeated, [repeated]]).lower;
+  assert_equals(indexedDB.cmp(lower, [[7], [7], [[7]]]), 0);
+  assert_equals(lower.length, 3);
+  assert_array_equals(lower[1], [7]);
+}, 'An array that is not in itself is a key each time it stands in another');
+
+test(() => {
   const cyclic = [];
   cyclic[0] = cyclic;
   assert_throws_dom('DataError', () => IDBKeyRange.only(cyclic));
-}, 'The key conversion seen set rejects repeated and cyclic nested arrays');
+  const around = [[7], []];
+  around[1][0] = around;
+  assert_throws_dom('DataError', () => IDBKeyRange.only(around));
+  assert_throws_dom('DataError', () => IDBKeyRange.only([[7], cyclic]));
+}, 'An array that is in itself, at any depth, is an invalid key');
 
 test(() => {
   const sentinel = {reason: 'own index getter'};
