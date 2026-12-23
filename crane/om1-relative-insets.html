@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Relative auto inset resolved values without containing-block geometry</title>
+<title>Relative inset resolved values</title>
 <link rel="help" href="https://drafts.csswg.org/cssom/#resolved-values">
 <link rel="help" href="https://drafts.csswg.org/css-position-3/#relpos-insets">
 <script src="/resources/testharness.js"></script>
@@ -71,11 +71,19 @@ for (const display of ['none', 'contents', 'table-column', 'table-column-group']
   }, `Non-applicable display ${display} preserves computed auto`);
 }
 
+// CSSOM 9: "the resolved value is the used value", in px, for a percentage of
+// a definite containing block, each side its own where both are given.
 test(t => {
-  const style = styled(t, 'top:10%; bottom:20%; left:calc(10% + 2px); right:30%');
-  assert_equals(style.top, '10%');
-  assert_equals(style.bottom, '20%');
-  assert_equals(style.left, 'calc(10% + 2px)');
-  assert_equals(style.right, '30%');
-}, 'Over-constrained percentage insets stay computed and require no geometry');
+  const container = document.createElement('div');
+  container.style.cssText = 'width:200px; height:50px';
+  const element = container.appendChild(document.createElement('div'));
+  element.style.cssText = 'position:relative; top:10%; bottom:20%; left:calc(10% + 2px); right:30%';
+  document.body.append(container);
+  t.add_cleanup(() => container.remove());
+  const style = getComputedStyle(element);
+  assert_equals(style.top, '5px');
+  assert_equals(style.bottom, '10px');
+  assert_equals(style.left, '22px');
+  assert_equals(style.right, '60px');
+}, 'Over-constrained percentage insets are used values, each of its own side');
 </script>
