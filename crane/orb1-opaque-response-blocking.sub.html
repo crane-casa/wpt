@@ -158,9 +158,19 @@ promise_test(async () => {
 promise_test(async () => {
   assert_equals(await requestsForTwoFetches(counted(cross, { type: "image/avif", content: html })), 2, "HTML");
   assert_equals(await requestsForTwoFetches(counted(cross, { type: "image/avif", content: '{"a": 1}' })), 2, "JSON");
-  const mp4 = [0, 0, 0, 0x18, ...ascii("ftypisom"), 0, 0, 0, 0, ...ascii("isomiso2")];
-  assert_equals(await requestsForTwoFetches(countedBytes(cross, "image/avif", mp4)), 2, "an ftyp box with no avif brand");
+  // Canon's raw picture: whatwg/mimesniff#219 takes its brand out of MP4's,
+  // though it lists "isom" too.
+  const cr3 = [0, 0, 0, 0x18, ...ascii("ftypcrx "), 0, 0, 0, 1, ...ascii("crx isom")];
+  assert_equals(await requestsForTwoFetches(countedBytes(cross, "image/avif", cr3)), 2, "an ftyp box with neither an AVIF brand nor an MP4 one");
 }, "An HTML, JSON or non-AVIF body labeled image/avif is blocked, and not cached");
+
+// The bytes decide before the label does (whatwg/fetch#1755), and MP4 has more
+// brands than "mp4" (whatwg/mimesniff#219). Chrome 160 lets it through and
+// caches it, as do Firefox 162 and Safari 27.3, which block nothing here.
+promise_test(async () => {
+  const mp4 = [0, 0, 0, 0x18, ...ascii("ftypisom"), 0, 0, 0, 0, ...ascii("isomiso2")];
+  assert_equals(await requestsForTwoFetches(countedBytes(cross, "image/avif", mp4)), 1);
+}, "An MP4 labeled image/avif sniffs as a video: allowed, and cached");
 
 // A <link rel=preload as=font> with no crossorigin attribute: a no-cors
 // font request. "load" or "error".
