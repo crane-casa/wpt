@@ -10,9 +10,9 @@
 // Lane hleakoac1 (batch 2). The popup's own script fetches a body that
 // trickles in and reads it with text(); the test closes the popup once
 // fetch() has resolved, while the body is still arriving. "Destroy a
-// document" cancels the fetch and discards its queued tasks, so the read
-// never settles - and nothing may keep the closed popup's realm alive for
-// it: once script lets go of the popup, the collector takes it (Blink:
+// document" cancels the fetch, and the read rejects as the popup goes
+// (crane-casa/crane#156) - and nothing may keep the closed popup's realm
+// alive for it: once script lets go of the popup, the collector takes it (Blink:
 // BodyStreamBuffer::ContextDestroyed stops the load and clears its
 // keep-alive). In Crane the body read's pending-activity keep on the
 // Response and the read's and the stream's pull promises were roots, and
