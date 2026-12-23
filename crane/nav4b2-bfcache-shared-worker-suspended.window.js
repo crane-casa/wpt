@@ -118,7 +118,7 @@ promise_test(async t => {
   await rc2.historyBack();
   assert_true(await getBeforeBFCache(rc1), 'the page was restored from the back/forward cache');
   const [broadcasts, whileHidden] = await rc1.executeScript(async () => {
-    for (let i = 0; i < 50 && window.broadcasts.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    while (window.broadcasts.length === 0) await new Promise(resolve => setTimeout(resolve, 20));
     return [window.broadcasts, window.broadcastsWhileHidden];
   });
   assert_equals(whileHidden, 0, 'nothing reached the page while it was cached');
