@@ -1,10 +1,17 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Destroyed document fetches end silently</title>
+<title>A destroyed document's requests end: its fetch rejects, and no event of them comes</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/document-lifecycle.html#destroy-a-document">
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <body>
 <script>
+// "Destroy a document" cancels the document's fetches and discards the tasks
+// queued for them. By that text the promise of a fetch() waits for good. No
+// browser goes by it: Chrome 160, Firefox 162 and Safari 27.3 reject it with
+// a TypeError, so a page that took fetch() from a frame and removed the frame
+// is told. Crane does the same (golden rule 2, crane-casa/crane#156). Nothing
+// else of the frame runs: the XMLHttpRequest fires neither abort nor loadend.
 promise_test(async t => {
   const frame = document.createElement("iframe");
   t.add_cleanup(() => frame.remove());
@@ -13,15 +20,20 @@ promise_test(async t => {
   document.body.appendChild(frame);
   await loaded;
   const events = [];
+  const FrameTypeError = frame.contentWindow.TypeError;
   const xhr = new frame.contentWindow.XMLHttpRequest();
   xhr.open("GET", "/common/slow.py?delay=300");
   xhr.onabort = () => events.push("abort");
   xhr.onloadend = () => events.push("loadend");
   xhr.send();
   frame.contentWindow.fetch("/common/slow.py?delay=300").then(
-    () => events.push("fetch fulfilled"), () => events.push("fetch rejected"));
+    () => events.push("fetch fulfilled"),
+    error => events.push(error instanceof FrameTypeError ? "fetch rejected with the frame's TypeError" : "fetch rejected with " + error));
   frame.remove();
-  await new Promise(resolve => t.step_timeout(resolve, 600));
-  assert_array_equals(events, []);
-}, "Destroying a document discards its request tasks and leaves its fetch promise unsettled");
+  // The page's own request goes out after the frame's: by its answer theirs
+  // would have been answered too.
+  await fetch("/common/slow.py?delay=300");
+  await new Promise(resolve => t.step_timeout(resolve, 0));
+  assert_array_equals(events, ["fetch rejected with the frame's TypeError"]);
+}, "Destroying a document rejects its fetch promise and discards its request tasks");
 </script>
