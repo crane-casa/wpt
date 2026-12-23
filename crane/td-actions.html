@@ -13,15 +13,6 @@
 <map name="shapes"><area id="left" shape="rect" coords="0,0,25,50"><area id="right" shape="rect" coords="25,0,50,50"></map>
 <img id="mapped" usemap="#shapes" style="width: 50px; height: 50px">
 <script>
-// testdriver's commands reject with the WebDriver error, as a vendor's do.
-async function assert_command_rejects(promise, code, description) {
-  let reason = null;
-  await promise.then(() => assert_unreached(`${description}: resolved`), e => reason = String(e));
-  // wptrunner's words: "error: Action <name> failed: <code> (<HTTP status>): <message>"
-  // (testdriver-extra.js on_failure; executors/base.py CallbackHandler.process_action).
-  assert_true(reason.includes(`: ${code} (`), `${description}: rejected with "${reason}", not ${code}`);
-}
-
 promise_test(async t => {
   const target = document.getElementById("target");
   const seen = [];
@@ -108,10 +99,19 @@ promise_test(async t => {
 }, "A pause waits for its duration");
 
 promise_test(async t => {
-  await assert_command_rejects(
-      new test_driver.Actions().pointerMove(10, 10, {origin: "pointer"}).pointerDown().pointerUp().send(),
-      "unsupported operation", "a relative pointer-origin offset is unsupported");
-}, "A relative pointer-origin offset is rejected as unsupported");
+  const target = document.getElementById("target");
+  const at = {};
+  for (const type of ["mousedown", "mouseup"]) {
+    document.addEventListener(type, e => at[type] = [e.clientX, e.clientY], {once: true, capture: true});
+  }
+  await new test_driver.Actions()
+      .pointerMove(0, 0, {origin: target})
+      .pointerDown()
+      .pointerMove(10, 5, {origin: "pointer"})
+      .pointerUp()
+      .send();
+  assert_array_equals(at.mouseup, [at.mousedown[0] + 10, at.mousedown[1] + 5]);
+}, "A pointer move with the pointer as its origin goes on from where the pointer is");
 
 promise_test(async t => {
   // testdriver-extra.js sends an origin element as its selector array, taken
