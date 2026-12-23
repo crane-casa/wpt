@@ -1,96 +1,80 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Generated body Content-Type provenance during Blob packaging</title>
+<title>A Content-Type made for a body gives the body's Blob its MIME type</title>
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <script>
+// Fetch's blob(): the MIME type extracted from the headers, serialized (GitHub
+// crane-casa/crane#481), so it is the one of the headers as they are then,
+// whoever wrote them.
 const makeForm = () => {
   const form = new FormData();
   form.append("name", "value");
   return form;
 };
-// Row 21 item 2 preserves the raw combined type for every non-null body.
+// "multipart/form-data; boundary=" and the boundary, in the case it is in.
+const serialized = type => type.replace("; boundary=", ";boundary=");
 for (const kind of ["Request", "Response"]) {
   const make = (body, headers) => kind === "Request"
     ? new Request(location.href, {method: "POST", body, headers})
     : new Response(body, {headers});
-  for (const [label, body] of [
-    ["empty FormData", () => new FormData()],
-    ["FormData", makeForm],
-    ["URLSearchParams", () => new URLSearchParams("a=b")],
-    ["text", () => "body"],
-    ["empty text", () => ""],
-    ["Blob", () => new Blob(["body"], {type: "Text/Plain; A=First;A=Second"})],
+  for (const [label, body, expected] of [
+    ["empty FormData", () => new FormData(), serialized],
+    ["FormData", makeForm, serialized],
+    ["URLSearchParams", () => new URLSearchParams("a=b"), () => "application/x-www-form-urlencoded;charset=UTF-8"],
+    ["text", () => "body", () => "text/plain;charset=UTF-8"],
+    ["empty text", () => "", () => "text/plain;charset=UTF-8"],
+    // new Blob() lowercases the type it is given.
+    ["Blob", () => new Blob(["body"], {type: "Text/Plain; A=First;A=Second"}), () => "text/plain;a=first"],
   ]) {
     promise_test(async () => {
       const object = make(body());
       const type = object.headers.get("Content-Type");
       assert_not_equals(type, null);
-      assert_equals((await object.blob()).type, type.toLowerCase());
-    }, `${kind} preserves generated ${label} Content-Type formatting`);
+      assert_equals((await object.blob()).type, expected(type));
+    }, `${kind}: the type made for ${label}`);
   }
   promise_test(async () => {
     const object = make(makeForm(), {"Content-Type": "X/X; A=First;A=Second"});
-    assert_equals((await object.blob()).type, "x/x; a=first;a=second");
-  }, `${kind} parses an explicitly supplied Content-Type`);
+    assert_equals((await object.blob()).type, "x/x;a=First");
+  }, `${kind}: a type given with the body`);
   promise_test(async () => {
     const object = make(makeForm());
     object.headers.set("content-type", "X/X; A=First;A=Second");
-    assert_equals((await object.blob()).type, "x/x; a=first;a=second");
-  }, `${kind} parses a replacement Content-Type set through Headers`);
-  promise_test(async () => {
-    const object = make(makeForm());
-    const type = object.headers.get("Content-Type");
-    object.headers.set("Content-Type", type);
-    assert_equals((await object.blob()).type, type.toLowerCase());
-  }, `${kind} clears generated provenance even when Headers.set repeats its value`);
+    assert_equals((await object.blob()).type, "x/x;a=First");
+  }, `${kind}: a type set through Headers`);
   promise_test(async () => {
     const object = make(makeForm());
     object.headers.append("CONTENT-TYPE", "X/X; A=First;A=Second");
-    assert_equals((await object.blob()).type, object.headers.get("Content-Type").toLowerCase());
-  }, `${kind} parses duplicate Content-Type entries after Headers.append`);
+    assert_equals((await object.blob()).type, "x/x;a=First");
+  }, `${kind}: a type appended through Headers`);
   promise_test(async () => {
     const object = make(makeForm());
     object.headers.delete("content-type");
     assert_equals((await object.blob()).type, "");
-  }, `${kind} has no Blob type after Content-Type deletion`);
-  promise_test(async () => {
-    const object = make(makeForm());
-    const type = object.headers.get("Content-Type");
-    object.headers.delete("Content-Type");
-    object.headers.append("Content-Type", type);
-    assert_equals((await object.blob()).type, type.toLowerCase());
-  }, `${kind} does not restore generated provenance by reappending deleted text`);
-  promise_test(async () => {
-    const object = make(makeForm());
-    const type = object.headers.get("Content-Type");
-    object.headers.set("X-Test", "value");
-    assert_equals((await object.blob()).type, type.toLowerCase());
-  }, `${kind} retains generated provenance when an unrelated header changes`);
+  }, `${kind}: no type once Content-Type is deleted`);
   promise_test(async () => {
     const object = make(makeForm());
     const type = object.headers.get("Content-Type");
     const copy = object.clone();
-    assert_equals((await copy.blob()).type, type.toLowerCase());
-    assert_equals((await object.blob()).type, type.toLowerCase());
-  }, `${kind}.clone preserves generated Content-Type provenance`);
+    copy.headers.set("Content-Type", "x/x");
+    assert_equals((await copy.blob()).type, "x/x");
+    assert_equals((await object.blob()).type, serialized(type));
+  }, `${kind}: a clone's type is its own`);
   promise_test(async () => {
     const object = make(makeForm());
-    const type = object.headers.get("Content-Type");
-    const copy = object.clone();
-    copy.headers.set("Content-Type", type);
-    assert_equals((await copy.blob()).type, type.toLowerCase());
-    assert_equals((await object.blob()).type, type.toLowerCase());
-  }, `${kind}.clone has independent header provenance after mutation`);
+    const kept = await object.blob();
+    assert_equals((await new Response(kept).formData()).get("name"), "value");
+  }, `${kind}: a form kept as a Blob is read again`);
 }
 promise_test(async () => {
   const original = new Request(location.href, {method: "POST", body: makeForm()});
   const type = original.headers.get("Content-Type");
   const copy = new Request(original);
-  assert_equals((await copy.blob()).type, type.toLowerCase());
-}, "Request constructed from a Request preserves generated Content-Type");
+  assert_equals((await copy.blob()).type, serialized(type));
+}, "A Request constructed from a Request has its type");
 promise_test(async () => {
   const response = Response.json({value: 1});
   assert_equals((await response.blob()).type, "application/json");
-}, "Response.json generated Content-Type still packages a JSON Blob");
+}, "Response.json()'s type");
 </script>

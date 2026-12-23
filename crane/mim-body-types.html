@@ -4,15 +4,14 @@
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <script>
-// Structural browser ties use Fetch's extract-a-MIME-type algorithm.
-// Blob type still uses the browsers' lowercase/printable-ASCII normalization.
-// Both objects have a null body, as fetch/content-type/response.window.js
-// gives its Response none: with a body, Chrome and Safari keep the raw
-// Content-Type (Firefox extracts), which mim2-blob-body-type.html pins.
+// Fetch's blob(): the Blob's type is the MIME type extracted from the headers,
+// serialized (GitHub crane-casa/crane#481). It is not lowercased, as a type given
+// to new Blob() is. Both objects have a null body; mim2-blob-body-type.html has
+// the bodies.
 for (const kind of ['Request', 'Response']) {
   for (const [input, expected] of [
     ['text/html;charset=gbk;charset=windows-1255', 'text/html;charset=gbk'],
-    ['TEXT/HTML;CHARSET=GBK', 'text/html;charset=gbk'],
+    ['TEXT/HTML;CHARSET=GBK', 'text/html;charset=GBK'],
     ['text/plain;charset=gbk, text/html', 'text/html'],
     ['text/html;charset=gbk;a=b, text/html;x=y', 'text/html;x=y;charset=gbk'],
     ['text/html;charset=gbk, text/html;charset=utf-8, text/html;x=y', 'text/html;x=y;charset=gbk'],
@@ -23,7 +22,7 @@ for (const kind of ['Request', 'Response']) {
     ['x/x;\ftest=x;bonus=x', 'x/x;bonus=x'],
     ['x/x;a="abc\\', 'x/x;a="abc\\\\"'],
     ['x/x;a="one,two";a=ignored', 'x/x;a="one,two"'],
-    ['x/x;a=\u00ff', ''],
+    ['x/x;a=\u00ff', 'x/x;a="\u00ff"'],
   ]) {
     promise_test(async () => {
       const init = {headers: {'Content-Type': input}};
@@ -35,6 +34,6 @@ for (const kind of ['Request', 'Response']) {
 promise_test(async () => {
   const response = new Response(null, {headers: {'Content-Type': 'x/x;a=first;a=second'}});
   response.headers.set('Content-Type', 'Text/Plain; A=First;A=Second');
-  assert_equals((await response.blob()).type, 'text/plain;a=first');
+  assert_equals((await response.blob()).type, 'text/plain;a=First');
 }, 'MIME type is taken from the current headers when the body is packaged');
 </script>

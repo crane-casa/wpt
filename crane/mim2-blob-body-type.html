@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Blob types depend on whether a Request or Response has a body</title>
+<title>A body's Blob has the MIME type of the headers, whatever the body is</title>
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <script>
@@ -22,29 +22,29 @@ for (const kind of ["Request", "Response"]) {
     promise_test(async () => {
       const object = make(body(), "text/plain; a=b");
       assert_not_equals(object.body, null);
-      assert_equals((await object.blob()).type, "text/plain; a=b");
-    }, `${kind}: ${label} preserves a script-supplied raw Content-Type`);
+      assert_equals((await object.blob()).type, "text/plain;a=b");
+    }, `${kind}: ${label} gives the script-supplied MIME type, serialized`);
   }
   for (const body of [null, undefined]) {
     promise_test(async () => {
       const object = make(body, "Text/Plain; A=First;A=Second");
       assert_equals(object.body, null);
-      assert_equals((await object.blob()).type, "text/plain;a=first");
+      assert_equals((await object.blob()).type, "text/plain;a=First");
     }, `${kind}: ${body} body uses MIME extraction`);
   }
   promise_test(async () => {
     const object = make("x", "Text/Plain; A=First;A=Second");
-    assert_equals((await object.blob()).type, "text/plain; a=first;a=second");
-  }, `${kind}: non-null body keeps duplicate parameters before Blob lowercasing`);
+    assert_equals((await object.blob()).type, "text/plain;a=First");
+  }, `${kind}: of two parameters of one name the first is the type's, in its own case`);
   promise_test(async () => {
     const object = make("x", "not a MIME type");
-    assert_equals((await object.blob()).type, "not a mime type");
-  }, `${kind}: non-null body keeps a printable non-MIME header`);
+    assert_equals((await object.blob()).type, "");
+  }, `${kind}: a header that is no MIME type gives an empty type`);
   promise_test(async () => {
     const object = make("x", "text/plain; a=b");
     object.headers.append("Content-Type", "text/html; c=d");
-    assert_equals((await object.blob()).type, "text/plain; a=b, text/html; c=d");
-  }, `${kind}: non-null body combines duplicate Content-Type fields`);
+    assert_equals((await object.blob()).type, "text/html;c=d");
+  }, `${kind}: of two Content-Type fields the last is the type`);
   promise_test(async () => {
     const object = make("x", "text/plain; a=b");
     object.headers.delete("Content-Type");
@@ -54,13 +54,13 @@ for (const kind of ["Request", "Response"]) {
     const object = make("x", "text/plain; a=b");
     const copy = object.clone();
     copy.headers.set("Content-Type", "text/html; c=d");
-    assert_equals((await copy.blob()).type, "text/html; c=d");
-    assert_equals((await object.blob()).type, "text/plain; a=b");
-  }, `${kind}: clone header mutations preserve each raw type independently`);
+    assert_equals((await copy.blob()).type, "text/html;c=d");
+    assert_equals((await object.blob()).type, "text/plain;a=b");
+  }, `${kind}: a clone's headers are its own`);
 }
 promise_test(async () => {
   const request = new Request(location.href, {method: "POST", body: "x", headers: {"Content-Type": "text/plain; a=b"}});
   const copy = new Request(request, {headers: request.headers});
-  assert_equals((await copy.blob()).type, "text/plain; a=b");
-}, "Request copied with its Headers object preserves the raw body type");
+  assert_equals((await copy.blob()).type, "text/plain;a=b");
+}, "Request copied with its Headers object keeps the body's type");
 </script>
