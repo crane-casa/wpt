@@ -17,9 +17,10 @@ for (const key of [' ', '\uE007']) {
     const [first, second] = details.querySelectorAll('summary');
     await test_driver.send_keys(first, key);
     assert_true(details.open, 'the first summary activates');
-    details.open = false;
+    // A later summary is of the contents, which a closed details shows nobody.
     await test_driver.send_keys(second, key);
-    assert_false(details.open, 'a later summary does not activate');
+    assert_true(details.open, 'a later summary does not activate');
+    details.open = false;
     first.addEventListener('keydown', event => event.preventDefault(), {once: true});
     await test_driver.send_keys(first, key);
     assert_false(details.open, 'keydown cancellation suppresses activation');

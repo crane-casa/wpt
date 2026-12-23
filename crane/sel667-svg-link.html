@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>An SVG a element with an href or an xlink:href matches :any-link and :link</title>
+<link rel="help" href="https://drafts.csswg.org/selectors-4/#the-any-link-pseudo">
+<link rel="help" href="https://svgwg.org/svg2-draft/linking.html#AElement">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<style>
+:any-link { color: rgb(1, 2, 3); }
+svg a:not(:link) { color: rgb(4, 5, 6); }
+</style>
+<div id="host"></div>
+<script>
+const XLINK = 'http://www.w3.org/1999/xlink';
+const host = document.getElementById('host');
+const put = (html) => { host.innerHTML = html; return host.querySelector('[data-t]'); };
+
+for (const [html, wanted] of [
+  ['<svg><a data-t href="#x"><rect/></a></svg>', true],
+  ['<svg><a data-t href=""></a></svg>', true],
+  ['<svg><a data-t xlink:href="#x"></a></svg>', true],
+  ['<svg><a data-t xlink:href="#x" href="#y"></a></svg>', true],
+  ['<svg><a data-t></a></svg>', false],
+  ['<svg><a data-t xlink:title="x"></a></svg>', false],
+  ['<svg><use data-t href="#x"></use></svg>', false],
+  ['<a data-t xlink:href="#x"></a>', false],
+]) test(() => {
+  const element = put(html);
+  assert_equals(element.matches(':any-link'), wanted, 'matches(":any-link")');
+  assert_equals(element.matches(':link'), wanted, 'matches(":link")');
+  assert_equals(host.querySelector(':any-link'), wanted ? element : null, 'querySelector(":any-link")');
+}, `${html} ${wanted ? 'is' : 'is no'} link`);
+
+test(() => {
+  const a = put('<svg><a data-t></a></svg>');
+  const color = () => getComputedStyle(a).color, cursor = () => getComputedStyle(a).cursor;
+  const link = 'rgb(1, 2, 3)', none = 'rgb(4, 5, 6)';
+  assert_equals(color(), none);
+  a.setAttribute('href', '#x');
+  assert_equals(color(), link);
+  assert_equals(cursor(), 'pointer');
+  a.removeAttribute('href');
+  assert_equals(color(), none);
+  a.setAttributeNS(XLINK, 'xlink:href', '#x');
+  assert_equals(color(), link);
+  assert_equals(cursor(), 'pointer');
+  a.removeAttributeNS(XLINK, 'href');
+  assert_equals(color(), none);
+}, 'A style follows the href and the xlink:href of an SVG a');
+</script>
