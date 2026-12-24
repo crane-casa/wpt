@@ -1,15 +1,20 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Crane container unit eligibility without host geometry</title>
+<title>Which box a container unit is of</title>
 <link rel="help" href="https://drafts.csswg.org/css-conditional-5/#container-lengths">
 <link rel="help" href="https://drafts.csswg.org/css-contain-2/#containment-size">
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
+<style>
+  .cp1-outer { width: 400px; height: 300px }
+  .cp1-inner { width: 200px; height: 100px }
+</style>
 <body>
 <script>
-// Q94–104: an eligible container has unavailable geometry in Crane. Ordinary
-// geometry lengths remain unresolved; scalar and registered consumers select
-// the next declaration before storage. Unregistered tokens use the consumer.
+// A container unit is a hundredth of the content box of the nearest container
+// that has a size on its axis, and of the small viewport where there is none.
+// (Until crane-casa/crane#1046 no container had a size here, and a length in
+// such a unit stayed as it was written.)
 const axes = [['cqw', 'svw'], ['cqh', 'svh'], ['cqi', 'svi'],
               ['cqb', 'svb'], ['cqmin', 'svmin'], ['cqmax', 'svmax']];
 let registration = 0;
@@ -18,22 +23,27 @@ function fixture(t) {
   const inner = document.createElement('section');
   const target = document.createElement('div');
   const sheet = document.createElement('style');
+  outer.className = 'cp1-outer'; inner.className = 'cp1-inner';
   target.id = 'cp1-container-target';
   outer.append(inner); inner.append(target);
   document.body.append(outer); document.head.append(sheet);
   t.add_cleanup(() => { outer.remove(); sheet.remove(); });
   return {outer, inner, target, sheet};
 }
-function retained(target, unit) {
-  target.style.left = '2' + unit;
-  assert_equals(target.style.left, '2' + unit, 'specified length');
-  assert_equals(getComputedStyle(target).left, '2' + unit, 'unavailable geometry retained');
+function used(target, length) {
+  target.style.left = length;
+  assert_equals(target.style.left, length, 'specified length');
+  return parseFloat(getComputedStyle(target).left);
+}
+// `unit` is of `width` px across and `height` px down.
+function ofBox(target, unit, width, height) {
+  const across = getComputedStyle(target).writingMode === 'horizontal-tb';
+  const whole = {cqw: width, cqh: height, cqi: across ? width : height, cqb: across ? height : width,
+                 cqmin: Math.min(width, height), cqmax: Math.max(width, height)}[unit];
+  assert_equals(used(target, '2' + unit), whole / 50, '2' + unit);
 }
 function fallback(target, unit, viewport) {
-  target.style.left = '2' + viewport;
-  const expected = getComputedStyle(target).left;
-  target.style.left = '2' + unit;
-  assert_equals(getComputedStyle(target).left, expected, 'small viewport fallback');
+  assert_approx_equals(used(target, '2' + unit), used(target, '2' + viewport), 0.02, 'small viewport fallback');
 }
 function register(syntax, initialValue, inherits = false) {
   const name = '--cp1-container-' + registration++;
@@ -52,16 +62,22 @@ for (const [unit, viewport] of axes) {
   test(t => {
     const {inner, target} = fixture(t);
     inner.style.containerType = 'size';
-    retained(target, unit);
-  }, unit + ': a size ancestor retains unavailable geometry');
+    ofBox(target, unit, 200, 100);
+    inner.style.width = '150px'; inner.style.padding = '10px';
+    ofBox(target, unit, 150, 100);
+    inner.style.containerType = 'normal';
+    fallback(target, unit, viewport);
+  }, unit + ': of the content box of the nearest size container, as it is now');
 }
 
 test(t => {
   const {inner, target} = fixture(t);
   inner.style.containerType = 'inline-size';
   target.style.writingMode = 'vertical-rl';
-  for (const unit of ['cqw', 'cqb', 'cqmin', 'cqmax']) retained(target, unit);
+  for (const unit of ['cqw', 'cqb']) ofBox(target, unit, 200, 0);
   fallback(target, 'cqh', 'svh'); fallback(target, 'cqi', 'svi');
+  assert_equals(used(target, '2cqmin'), Math.min(used(target, '2cqi'), used(target, '2cqb')));
+  assert_equals(used(target, '2cqmax'), Math.max(used(target, '2cqi'), used(target, '2cqb')));
 }, 'Logical container units use the consumer writing mode');
 
 test(t => {
@@ -69,7 +85,7 @@ test(t => {
   outer.style.containerType = 'inline-size';
   inner.style.cssText = 'container-type:inline-size;writing-mode:vertical-rl';
   target.style.writingMode = 'horizontal-tb';
-  for (const [unit] of axes) retained(target, unit);
+  for (const [unit] of axes) ofBox(target, unit, 400, 100);
 }, 'Different physical axes select different supporting ancestors');
 
 for (const display of ['none', 'contents']) {
@@ -80,7 +96,7 @@ for (const display of ['none', 'contents']) {
       inner.style.cssText = `container-type:${type};display:${display}`;
       for (const [unit, viewport] of axes) fallback(target, unit, viewport);
       outer.style.containerType = 'size';
-      for (const [unit] of axes) retained(target, unit);
+      for (const [unit] of axes) ofBox(target, unit, 400, 300);
     }
   }, 'A ' + display + ' container is skipped to the next boxed ancestor');
 }
@@ -91,7 +107,7 @@ for (const [display, eligible] of [['inline', false], ['inline-block', true],
     const {inner, target} = fixture(t);
     for (const type of ['size', 'inline-size']) {
       inner.style.cssText = `container-type:${type};display:${display}`;
-      if (eligible) retained(target, 'cqw'); else fallback(target, 'cqw', 'svw');
+      if (eligible) ofBox(target, 'cqw', 200, 100); else fallback(target, 'cqw', 'svw');
     }
   }, display + ': size containment applicability');
 }
@@ -101,20 +117,20 @@ test(t => {
   inner.style.containerType = 'size'; outer.style.display = 'none';
   for (const [unit, viewport] of axes) fallback(target, unit, viewport);
   outer.style.display = 'block'; target.style.display = 'none';
-  for (const [unit] of axes) retained(target, unit);
+  for (const [unit] of axes) ofBox(target, unit, 200, 100);
 }, 'A hidden container differs from a hidden consumer');
 
 test(t => {
   const {inner, target} = fixture(t);
-  inner.attachShadow({mode: 'open'}).innerHTML = '<section style="container-type:size"><slot></slot></section>';
-  retained(target, 'cqw');
+  inner.attachShadow({mode: 'open'}).innerHTML = '<section style="container-type:size;width:50px;height:30px"><slot></slot></section>';
+  ofBox(target, 'cqw', 50, 30);
 }, 'A slotted consumer selects flat-tree ancestors');
 
 test(t => {
   const {target, sheet} = fixture(t);
-  target.style.containerType = 'size';
+  target.style.cssText = 'container-type:size;height:50px';
   sheet.textContent = '#cp1-container-target::before { content:""; left:2cqh }';
-  assert_equals(getComputedStyle(target, '::before').left, '2cqh');
+  assert_equals(getComputedStyle(target, '::before').left, '1px');
 }, 'A generated pseudo includes its originating element as a container');
 
 test(t => {
@@ -122,29 +138,29 @@ test(t => {
   inner.style.containerType = 'scroll-state';
   for (const [unit, viewport] of axes) fallback(target, unit, viewport);
   inner.style.containerType = 'size scroll-state';
-  for (const [unit] of axes) retained(target, unit);
+  for (const [unit] of axes) ofBox(target, unit, 200, 100);
 }, 'Scroll-state alone has no size axes');
 
 test(t => {
   const {inner, target, sheet} = fixture(t);
   inner.style.containerType = 'size';
   sheet.textContent = '#cp1-container-target { tab-size:7; color:rgb(9,8,7); font-size:14px }';
-  target.style.cssText = '--scalar:sign(2cqw - 10px); tab-size:var(--scalar); color:rgb(sign(2cqw - 10px) 0 0); font-size:10cqw; width:10cqw';
+  target.style.cssText = '--scalar:sign(10cqw - 10px); tab-size:var(--scalar); color:rgb(sign(10cqw - 10px) 0 0); font-size:10cqw; width:10cqw';
   const computed = getComputedStyle(target);
-  assert_equals(computed.tabSize, '7');
-  assert_equals(computed.color, 'rgb(9, 8, 7)');
-  assert_equals(computed.fontSize, '14px');
-  assert_equals(computed.width, '10cqw');
+  assert_equals(computed.tabSize, '1');
+  assert_equals(computed.color, 'rgb(1, 0, 0)');
+  assert_equals(computed.fontSize, '20px');
+  assert_equals(computed.width, '20px');
   target.style.tabSize = 'calc(2cqw / 1cqw)';
   assert_equals(getComputedStyle(target).tabSize, '2');
-}, 'Scalar and font consumers skip unavailable input; geometry and canceled dependencies remain');
+}, 'Numbers, colors, fonts and lengths are of the container; what cancels out stays');
 
 for (const [syntax, initial, low, high, expected] of [
-  ['<number>', '4', '7', 'sign(2cqw - 10px)', '7'],
-  ['<length>', '4px', '7px', '10cqw', '7px'],
-  ['<number>#', '4,5', '7,8', '9,sign(2cqw - 10px)', '7, 8'],
-  ['<length>#', '4px,5px', '7px,8px', '9px,10cqw', '7px, 8px'],
-  ['<number> | <length>', '4', '7px', 'sign(2cqw - 10px)', '7px']
+  ['<number>', '4', '7', 'sign(2cqw - 10px)', '-1'],
+  ['<length>', '4px', '7px', '10cqw', '20px'],
+  ['<number>#', '4,5', '7,8', '9,sign(2cqw - 10px)', '9, -1'],
+  ['<length>#', '4px,5px', '7px,8px', '9px,10cqw', '9px, 20px'],
+  ['<number> | <length>', '4', '7px', 'sign(2cqw - 10px)', '-1']
 ]) {
   test(t => {
     const {inner, target, sheet} = fixture(t);
@@ -153,7 +169,7 @@ for (const [syntax, initial, low, high, expected] of [
     sheet.textContent = `#cp1-container-target { ${name}:${low} }`;
     target.style.setProperty(name, high);
     assert_equals(getComputedStyle(target).getPropertyValue(name).trim(), expected);
-  }, 'Registered ' + syntax + ': availability is decided before custom storage');
+  }, 'Registered ' + syntax + ': the value kept is of the container');
 }
 
 test(t => {
@@ -164,10 +180,10 @@ test(t => {
   target.style.cssText = `${name}:2cqi; writing-mode:horizontal-tb`;
   const child = document.createElement('div'); target.append(child);
   child.style.cssText = `writing-mode:vertical-rl; width:var(${name})`;
-  assert_equals(getComputedStyle(child).width, '7px');
-  assert_equals(getComputedStyle(target).getPropertyValue(name).trim(), '7px');
-  sheet.textContent = '';
   assert_equals(getComputedStyle(child).width, '4px');
+  assert_equals(getComputedStyle(target).getPropertyValue(name).trim(), '4px');
+  target.style.setProperty(name, '3cqi');
+  assert_equals(getComputedStyle(child).width, '6px');
 }, 'An inherited registered length cannot acquire the child container axis');
 
 test(t => {
@@ -176,9 +192,9 @@ test(t => {
   target.style.cssText = '--cq:2cqi; writing-mode:horizontal-tb';
   const child = document.createElement('div'); target.append(child);
   child.style.cssText = 'writing-mode:vertical-rl; width:2svi';
-  const expected = getComputedStyle(child).width;
+  const expected = parseFloat(getComputedStyle(child).width);
   child.style.width = 'var(--cq)';
-  assert_equals(getComputedStyle(child).width, expected);
+  assert_approx_equals(parseFloat(getComputedStyle(child).width), expected, 0.02);
   assert_equals(getComputedStyle(target).getPropertyValue('--cq').trim(), '2cqi');
 }, 'Unregistered inherited token text uses the child container axis');
 
@@ -188,26 +204,26 @@ test(t => {
   sheet.textContent = '#cp1-container-target { margin:1px 2px 3px 4px; width:9px }';
   target.style.margin = 'random-item(fixed sign(2cqw - 10px), 11px, 12px)';
   const computed = getComputedStyle(target);
-  for (const [side, value] of [['Top','1px'], ['Right','2px'], ['Bottom','3px'], ['Left','4px']])
-    assert_equals(computed['margin' + side], value);
+  for (const side of ['Top', 'Right', 'Bottom', 'Left'])
+    assert_equals(computed['margin' + side], '11px');
   assert_equals(computed.width, '9px');
   target.style.margin = 'random-item(fixed 0, 2cqw, 3px)';
   for (const side of ['Top', 'Right', 'Bottom', 'Left'])
-    assert_equals(getComputedStyle(target)['margin' + side], '2cqw');
-}, 'A cached shorthand never preserves an unavailable control placeholder');
+    assert_equals(getComputedStyle(target)['margin' + side], '4px');
+}, 'A shorthand whose choice is of the container, and whose value is');
 
 test(t => {
   const {inner, target, sheet} = fixture(t);
   inner.style.containerType = 'size';
   sheet.textContent = '#cp1-container-target { --cq:7px; font-size:14px }';
   target.style.cssText = '--cq:random-item(fixed sign(2cqw - 10px), 11px, 12px); width:var(--cq); font-size:var(--cq)';
-  assert_equals(getComputedStyle(target).getPropertyValue('--cq').trim(), '7px');
-  assert_equals(getComputedStyle(target).width, '7px');
-  assert_equals(getComputedStyle(target).fontSize, '7px');
+  assert_equals(getComputedStyle(target).getPropertyValue('--cq').trim(), '11px');
+  assert_equals(getComputedStyle(target).width, '11px');
+  assert_equals(getComputedStyle(target).fontSize, '11px');
   target.style.setProperty('--cq', 'random-item(fixed 0, 2cqw, 3px)');
-  assert_equals(getComputedStyle(target).width, '2cqw');
-  assert_equals(getComputedStyle(target).fontSize, '14px');
-}, 'Unregistered custom control input cannot choose stored text from a placeholder');
+  assert_equals(getComputedStyle(target).width, '4px');
+  assert_equals(getComputedStyle(target).fontSize, '4px');
+}, 'An unregistered custom property keeps the text that the container chose');
 
 test(t => {
   const {inner, target, sheet} = fixture(t);
@@ -215,6 +231,6 @@ test(t => {
   sheet.textContent = '@layer cp1low,cp1high; @layer cp1low { #cp1-container-target {tab-size:7} ' +
     '#cp1-container-target {tab-size:sign(2cqw - 10px)}'.repeat(20) +
     ' } @layer cp1high { #cp1-container-target {tab-size:revert-layer} }';
-  assert_equals(getComputedStyle(target).tabSize, '7');
-}, 'Exact candidate retries preserve revert-layer and exceed fixed small depths');
+  assert_equals(getComputedStyle(target).tabSize, '0');
+}, 'revert-layer goes back to the value of a lower layer that is of the container');
 </script>
