@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>An eased animation of a value with no middle: where it goes from one value to the other</title>
+<link rel="help" href="https://svgwg.org/specs/animations/#ValueAttributes">
+<link rel="help" href="https://github.com/crane-casa/crane/issues/142">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+'use strict';
+// With keyTimes, a calcMode="spline" animation of a boolean, a keyword or a string switches where the eased progress passes the half:
+// Chrome 160 and Safari 27.3. SVG Animations 2 ignores the calcMode of such a value, and has `to` from the second key time on, the end:
+// Firefox 162. Without keyTimes all switch at the half, and a values list switches at its key times.
+const NS = 'http://www.w3.org/2000/svg';
+const late = '1 0 1 0';   // passes its half at 0.9912
+const early = '0 1 0 1';  // and this one at 0.0088
+const kinds = [
+  { element: 'feConvolveMatrix', attribute: 'preserveAlpha', values: ['false', 'true', 'false'], read: e => String(e.preserveAlpha.animVal) },
+  { element: 'linearGradient', attribute: 'gradientUnits', values: ['userSpaceOnUse', 'objectBoundingBox', 'userSpaceOnUse'],
+    read: e => ['unknown', 'userSpaceOnUse', 'objectBoundingBox'][e.gradientUnits.animVal] },
+  { element: 'feFlood', attribute: 'result', values: ['A', 'B', 'C'], read: e => e.result.animVal },
+  { element: 'rect', attribute: 'class', values: ['A', 'B', 'C'], read: e => e.className.animVal },
+  { element: 'rect', attribute: 'visibility', values: ['hidden', 'collapse', 'visible'], read: e => getComputedStyle(e).visibility },
+];
+// `before` and `after`: two times of the 10 seconds, on the two sides of the switch.
+const cases = [
+  { name: 'from-to, late', given: v => ({ from: v[0], to: v[1] }), calcMode: 'spline', keyTimes: '0;1', keySplines: late, before: 9.8, after: 9.95 },
+  { name: 'from-to, early', given: v => ({ from: v[0], to: v[1] }), calcMode: 'spline', keyTimes: '0;1', keySplines: early, before: .05, after: .15 },
+  { name: 'to, late', given: v => ({ to: v[1] }), base: true, calcMode: 'spline', keyTimes: '0;1', keySplines: late, before: 9.8, after: 9.95 },
+  { name: 'to, early', given: v => ({ to: v[1] }), base: true, calcMode: 'spline', keyTimes: '0;1', keySplines: early, before: .05, after: .15 },
+  { name: 'from-to, late, with no keyTimes', given: v => ({ from: v[0], to: v[1] }), calcMode: 'spline', keySplines: late, before: 4.9, after: 5.1 },
+  { name: 'a values list, late', given: v => ({ values: v.join(';') }), calcMode: 'spline', keyTimes: '0;.7;1', keySplines: late + ';' + early, before: 6.9, after: 7 },
+  { name: 'a values list, linear', given: v => ({ values: v.join(';') }), keyTimes: '0;.7;1', before: 6.9, after: 7 },
+];
+
+function animated(t, kind, { given, base, calcMode, keyTimes, keySplines }) {
+  const svg = document.createElementNS(NS, 'svg'), element = document.createElementNS(NS, kind.element), animate = document.createElementNS(NS, 'animate');
+  const attributes = { attributeName: kind.attribute, dur: '10s', fill: 'freeze', calcMode, keyTimes, keySplines, ...given(kind.values) };
+  for (const [name, value] of Object.entries(attributes)) if (value !== undefined) animate.setAttribute(name, value);
+  if (base) element.setAttribute(kind.attribute, kind.values[0]);
+  element.append(animate);
+  svg.append(element);
+  document.body.append(svg);
+  t.add_cleanup(() => svg.remove());
+  return { svg, element };
+}
+const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+const loaded = new Promise(done => addEventListener('load', done));
+
+for (const c of cases) {
+  promise_test(async t => {
+    await loaded;
+    const all = kinds.map(kind => ({ kind, ...animated(t, kind, c) }));
+    await frame();
+    for (const { svg } of all) svg.pauseAnimations();
+    for (const [time, index] of [[c.before, 0], [c.after, 1]]) {
+      for (const { svg } of all) svg.setCurrentTime(time);
+      await frame();
+      for (const { kind, element } of all) assert_equals(kind.read(element), kind.values[index], `${kind.attribute} at ${time} s of 10`);
+    }
+  }, c.name);
+}
+</script>
