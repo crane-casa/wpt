@@ -14,9 +14,10 @@ let stopped = false;
 doc.open();
 doc.write('<!doctype html><html data-probe="canceled"><body>' +
     '<script src="/crane/resources/dw-iframe-written-script.js?pipe=trickle(d2)\"><\/script>');
+// The parent's load event comes before stop() returns, as in Chrome 160 and Firefox 162 (crane-casa/crane#1446).
 setTimeout(() => {
-  frame.contentWindow.stop();
   stopped = true;
+  frame.contentWindow.stop();
 }, 100);
 addEventListener("load", () => {
   test.step(() => {
