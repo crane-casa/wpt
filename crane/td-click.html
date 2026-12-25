@@ -171,12 +171,16 @@ promise_test(async t => {
   // testdriver-extra.js sends the element as its selector array: an id-less
   // element outside the document is ":scope", which WebDriver's Find Elements
   // finds in the document - its root element - in every browser under
-  // wptrunner. The click lands there.
+  // wptrunner. The click lands in the middle of what the window shows of it
+  // (WebDriver 12.5.1), on what is there.
+  const root = document.documentElement.getBoundingClientRect();
+  const middle = (from, to, size) => Math.floor((Math.max(from, 0) + Math.min(to, size)) / 2);
+  const there = document.elementFromPoint(middle(root.left, root.right, innerWidth), middle(root.top, root.bottom, innerHeight));
   const detached = document.createElement("button");
   let clicked = null;
   document.addEventListener("click", e => clicked = e.target, {once: true});
   await test_driver.click(detached);
-  assert_equals(clicked, document.documentElement, "the click went to the root element");
+  assert_equals(clicked, there, "the click went to what is in the middle of the root element");
 }, "A click on an element that is not connected is sent as its selector, which finds the root element");
 
 promise_test(async t => {
