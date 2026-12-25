@@ -88,7 +88,9 @@ test(() => {
 }, "The constructor's TypeErrors and the data's DataCloneError");
 
 async_test(t => {
-  assert_equals(Notification.permission, "default");
+  // Nobody has been asked; and a page that is no secure context is denied by itself
+  // (Permissions 5.1 step 2).
+  assert_equals(Notification.permission, isSecureContext ? "default" : "denied");
   const n = new Notification("T");
   let viaHandler = false;
   n.onerror = () => { viaHandler = true; };
