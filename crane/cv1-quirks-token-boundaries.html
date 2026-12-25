@@ -26,7 +26,9 @@ for (const name of ['max-width', 'max-height', 'min-width', 'min-height', 'lette
       t.add_cleanup(() => element.remove());
       element.setAttribute('style', `${name}:${input}`);
       assert_equals(element.style.getPropertyValue(name), '');
-      const initial = name.startsWith('max-') ? 'none' : name.startsWith('min-') ? 'auto' : 'normal';
+      // (An automatic minimum computes to 0px but for a flex or grid item and a box with a preferred ratio: CSS Sizing 3, 5.2, and
+      // crane-casa/crane#1377.)
+      const initial = name.startsWith('max-') ? 'none' : name.startsWith('min-') ? '0px' : 'normal';
       assert_equals(getComputedStyle(element).getPropertyValue(name), initial);
     }, `${name} rejects separated tokens in ${input}`);
   }
