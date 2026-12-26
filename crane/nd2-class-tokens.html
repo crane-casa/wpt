@@ -81,7 +81,10 @@ test(() => {
 
 async_test(t => {
   const frame = document.createElement("iframe");
-  frame.srcdoc = "<p class='Foo bar'>a</p><p class='foo BAR'>b</p><p class='École'>c</p>";
+  // No doctype. (A srcdoc document is in no-quirks mode without one too: HTML 13.2.6.4.1, "the document is not an iframe srcdoc document".)
+  const url = URL.createObjectURL(new Blob(["<p class='Foo bar'>a</p><p class='foo BAR'>b</p><p class='École'>c</p>"], { type: "text/html;charset=utf-8" }));
+  t.add_cleanup(() => URL.revokeObjectURL(url));
+  frame.src = url;
   frame.onload = t.step_func_done(() => {
     const doc = frame.contentDocument;
     assert_equals(doc.compatMode, "BackCompat");

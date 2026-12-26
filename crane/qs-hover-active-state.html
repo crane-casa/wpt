@@ -132,9 +132,12 @@ promise_test(async () => {
   $("hover-a").append($("hover-a-child"));
 }, ":hover follows the element the pointer designates");
 
-promise_test(async () => {
+promise_test(async t => {
   const iframe = document.createElement("iframe");
-  iframe.srcdoc = '<p id=p><a id=a href="#">link</a> <span id=s>text</span></p>';
+  // No doctype. (A srcdoc document is in no-quirks mode without one too: HTML 13.2.6.4.1, "the document is not an iframe srcdoc document".)
+  const url = URL.createObjectURL(new Blob(['<p id=p><a id=a href="#">link</a> <span id=s>text</span></p>'], { type: "text/html" }));
+  t.add_cleanup(() => URL.revokeObjectURL(url));
+  iframe.src = url;
   await new Promise(resolve => { iframe.onload = resolve; document.body.append(iframe); });
   const doc = iframe.contentDocument;
   assert_equals(doc.compatMode, "BackCompat", "a quirks-mode document");

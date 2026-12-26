@@ -57,7 +57,9 @@ test(t => {
   document.body.appendChild(host);
   t.add_cleanup(() => { host.remove(); sheet.remove(); });
   const style = getComputedStyle(shadow.children[1]);
-  assert_equals(style.fill, 'url("#paint") rgb(0, 0, 0)');
-  assert_equals(style.filter, 'drop-shadow(rgb(0, 0, 0) 1px 2px 0px)');
-}, 'A part declaration keeps its tree-count restriction inside both color aggregates');
+  // The rule is of a tree outside: it may not know how many siblings there are, and has 1 for both counts, as for an element with none. (Firefox 162 the same;
+  // Chrome 160 counts the siblings in a color, and Safari 27.3 has the 0 of the text. crane-casa/crane#1438)
+  assert_equals(style.fill, 'url("#paint") rgb(20, 0, 0)');
+  assert_equals(style.filter, 'drop-shadow(rgb(20, 0, 0) 1px 2px 0px)');
+}, 'A part declaration from outside the tree has 1 for its counts inside both color aggregates');
 </script>
