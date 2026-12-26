@@ -8,7 +8,7 @@
 const cases = [
   ['Element', () => document.createElement('div'), ['fullscreenchange', 'fullscreenerror']],
   ['Window', () => window, ['deviceorientation', 'deviceorientationabsolute', 'devicemotion',
-    'orientationchange', 'appinstalled', 'beforeinstallprompt']],
+    'appinstalled', 'beforeinstallprompt']],
   ['HTMLAudioElement', () => document.createElement('audio'), ['encrypted', 'waitingforkey']],
   ['HTMLVideoElement', () => document.createElement('video'), ['encrypted', 'waitingforkey',
     'enterpictureinpicture', 'leavepictureinpicture']],
@@ -57,14 +57,15 @@ for (const [label, create, types] of cases) {
   }
 }
 
-test(t => {
-  // body.onorientationchange is Window-reflecting, as in Chrome (Blink
-  // html_body_element.h) and Firefox (Gecko EventNameList.h, WINDOW_EVENT).
-  const body = document.createElement('body');
-  const handler = () => {};
-  t.add_cleanup(() => { window.onorientationchange = null; });
-  body.onorientationchange = handler;
-  assert_equals(window.onorientationchange, handler, 'the Window sees the handler');
-  assert_equals(body.onorientationchange, handler, 'the body reads the Window\'s');
-}, 'HTMLBodyElement.onorientationchange forwards to its Window');
+// Pages take these names for a phone, so a computer goes without them (crane-casa/crane#145, #1310): Touch Events, "Conditionally exposing legacy
+// touch event APIs", and Compatibility 4.2, "must not expose them on non-Mobile platforms". Chrome 160, Firefox 162 and Safari 27.3 pass each of these
+// on a computer.
+for (const name of ['ontouchstart', 'ontouchmove', 'ontouchend', 'ontouchcancel', 'orientation', 'onorientationchange']) {
+  test(() => {
+    assert_false(name in window, 'the window');
+    assert_false(name in document, 'the document');
+    assert_false(name in document.createElement('body'), 'a body');
+    assert_false(name in document.createElement('div'), 'another element');
+  }, `a computer has no ${name}`);
+}
 </script>
