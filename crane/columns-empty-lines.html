@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A box in columns whose lines have nothing on them is parted above its border, and does not end the browser</title>
+<link rel="help" href="https://drafts.csswg.org/css-break-3/#widows-orphans">
+<link rel="help" href="https://github.com/crane-casa/crane/issues/1372">
+<!-- An empty block in an inline box makes a line above it and one below, both with nothing on them (CSS 2 9.2.1.1). Where such lines are all that a box
+     has, no line is there to go along with the border below them. Chrome 160, Firefox 162 and Safari 27.3 have the sizes of the first and the third; the
+     pieces of the second are Chrome's and Safari's, Firefox has the box in one column. -->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+const put = (html, t) => {
+  const h = document.createElement('div');
+  h.innerHTML = html;
+  document.body.append(h);
+  t.add_cleanup(() => h.remove());
+  return h.querySelector('.a');
+};
+
+test(t => {
+  const a = put('<div style="columns: 2"><div class=a style="border: 10px solid"><span><div></div></span></div></div>', t);
+  assert_equals(a.offsetHeight, 20);
+}, 'balanced columns');
+
+test(t => {
+  const a = put('<div style="columns: 2; column-fill: auto; height: 10px"><div class=a style="border: 10px solid"><span><div></div></span></div></div>', t);
+  assert_array_equals([...a.getClientRects()].map(r => r.height), [10, 10]);
+}, 'columns as high as the border above');
+
+test(t => {
+  const a = put('<div style="columns: 3"><div class=a style="padding: 1px"><a href="#"><div class=picture></div></a></div><p>text</p></div>', t);
+  assert_equals(a.offsetHeight, 2);
+}, 'a card with an empty picture in a link');
+</script>
