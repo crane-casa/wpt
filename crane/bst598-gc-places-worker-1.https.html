@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A garbage collection at every place of a read or a call in a worker loses nothing: part 2 of 4</title>
+<meta name="timeout" content="long">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script>
+fetch_tests_from_worker(new Worker('resources/bst598-gc-places-worker.js?slice=1&of=4'));
+</script>
