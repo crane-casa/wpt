@@ -1,25 +1,23 @@
 <!DOCTYPE html>
 <meta charset="utf-8">
-<title>A closed dedicated worker's keepalive fetch is dropped at its redirect, as in Chrome</title>
+<title>A closed dedicated worker's keepalive fetch follows its redirect</title>
 <link rel=help href="https://fetch.spec.whatwg.org/#concept-fetch-group-terminate">
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <script src="/common/utils.js"></script>
 <script>
 // Fetch's "terminate a fetch group" ends only the records whose request's
-// keepalive is false, so by the spec a worker's keepalive fetch would go on
-// through its redirect after the worker has closed, and Firefox 161 and
-// Safari 27 do that. Chrome 157 drops it at the redirect: the first hop
-// reaches the server, but the redirect's target never does. Crane follows
-// Chrome (the user's ruling netthread1-8, 2026-12-02, GitHub #32; the probe:
-// lane netthread1, tmp/netthread1-q97/probe). This file pins that choice, so
-// that a change to it is deliberate.
+// keepalive is false, so a worker's keepalive fetch goes on through its
+// redirect after the worker has closed. Firefox 162 and Safari 27.3 do that;
+// Chrome 160 drops it at the redirect: the first hop reaches the server, but
+// the redirect's target never does. Crane dropped it too, by the user's ruling
+// netthread1-8 of 2026-12-02 (GitHub #32), and follows it since that ruling was
+// taken back (GitHub #1636). This file pins that choice, so that a change to it
+// is deliberate.
 //
 // The worker sends a keepalive request and closes at once. The request's
 // first hop answers its 302 only after 300 ms, after the worker has gone.
-// The page waits until the server has seen the first hop, then gives a fetch
-// that followed the redirect far longer than it would need (1.5 s) before
-// checking that the target was not reached.
+// The page waits until the server has seen the first hop, and then the target.
 promise_test(async t => {
   const base = location.origin + '/crane/resources/netthread1-keepalive-hop.py';
   const hopKey = token();
@@ -31,14 +29,14 @@ promise_test(async t => {
   await new Promise(resolve => worker.onmessage = resolve);
 
   const take = async key => (await fetch(`${base}?op=take&key=${key}`, { cache: 'no-store' })).text();
-  let hopSeen = false;
-  for (let i = 0; i < 200 && !hopSeen; i++) {
-    hopSeen = (await take(hopKey)) === 'hop';
-    if (!hopSeen) await new Promise(resolve => t.step_timeout(resolve, 25));
-  }
-  assert_true(hopSeen, 'the keepalive request reached the server before its worker closed');
-
-  await new Promise(resolve => t.step_timeout(resolve, 1500));
-  assert_equals(await take(targetKey), '', 'the redirect is not followed once the worker has closed');
-}, "a closed dedicated worker's keepalive fetch is dropped at its redirect (Chrome's behaviour, the user's ruling)");
+  const comes = async (key, what) => {
+    for (let i = 0; i < 200; i++) {
+      if ((await take(key)) === what) return true;
+      await new Promise(resolve => t.step_timeout(resolve, 25));
+    }
+    return false;
+  };
+  assert_true(await comes(hopKey, 'hop'), 'the keepalive request reached the server before its worker closed');
+  assert_true(await comes(targetKey, 'target'), 'the redirect is followed when the worker has closed');
+}, "a closed dedicated worker's keepalive fetch follows its redirect");
 </script>
