@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A service worker's redirect to an address that is not whole</title>
+<link rel=help href="https://fetch.spec.whatwg.org/#concept-response-location-url">
+<link rel=help href="https://github.com/crane-casa/crane/issues/1748">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="resources/sw1-helpers.js"></script>
+<body>
+<script>
+// A response that a script makes has no URL for its `Location` to be parsed with: Chrome 160, Firefox 162 and Safari's engine
+// take the URL of the request that it answers.
+const scope = "resources/cmds1-relative-redirect/";
+const script = scope + "worker.js";
+const base = new URL(scope, location.href).href;
+let registration;
+
+promise_test(async t => {
+  await sw1Unregister(scope);
+  registration = await navigator.serviceWorker.register(script, { scope });
+  await sw1WaitForState(registration.installing, "activated");
+}, "setup: a service worker that answers with redirects is activated");
+
+function frameAt(t, url) {
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    frame.onload = () => resolve(frame);
+    frame.onerror = reject;
+    t.add_cleanup(() => frame.remove());
+    document.body.append(frame);
+  });
+}
+
+promise_test(async t => {
+  const window = (await frameAt(t, scope + "page.html")).contentWindow;
+  const image = new window.Image();
+  const loaded = new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error("error event")); });
+  image.src = "deep/rooted";
+  await loaded;
+  assert_equals(image.naturalWidth, 256);
+}, "an image, redirected to a path from the root");
+
+promise_test(async t => {
+  const window = (await frameAt(t, scope + "page.html")).contentWindow;
+  const response = await window.fetch("deep/beside");
+  assert_equals(response.status, 200);
+  assert_true(response.redirected);
+  assert_equals(response.url, base + "deep/page.html?beside");
+}, "fetch(), redirected to a file beside the one that was asked for");
+
+promise_test(async t => {
+  const window = (await frameAt(t, scope + "page.html")).contentWindow;
+  const response = await window.fetch("deep/chain");
+  assert_equals(response.status, 200);
+  assert_equals(response.url, base + "page.html?end", "the second is taken below the first one's address");
+}, "fetch(), through two redirects of the service worker's");
+
+promise_test(async t => {
+  const frame = await frameAt(t, scope + "deep/beside#part");
+  assert_equals(frame.contentWindow.location.href, base + "deep/page.html?beside#part");
+}, "a page, with the fragment of the address that was asked for");
+
+promise_test(async t => {
+  const window = (await frameAt(t, scope + "page.html")).contentWindow;
+  const response = await window.fetch("nowhere");
+  assert_equals(response.status, 302, "one that names no address is the answer");
+  await promise_rejects_js(t, window.TypeError, window.fetch("broken"), "one that is no address fails");
+}, "no address, and one that cannot be parsed");
+
+promise_test(async () => {
+  await registration.unregister();
+}, "cleanup: the registration");
+</script>
