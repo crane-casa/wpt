@@ -54,18 +54,18 @@ for (const [data, ascii, offsets] of shapes) {
 }
 
 test(() => {
-  // Code units, not bytes: "héllo " is six code units and seven bytes.
-  assert_array_equals(move("héllo wörld end", 0, "move", "forward"), [6, 6]);
+  // Code units, not bytes: "héllo" is five code units and six bytes.
+  assert_array_equals(move("héllo wörld end", 0, "move", "forward"), [5, 5]);
   assert_array_equals(move("héllo wörld end", 11, "move", "backward"), [6, 6]);
-  assert_array_equals(move("\u{1F600}\u{1F600} ab end", 0, "move", "forward"), [5, 5]);
+  assert_array_equals(move("\u{1F600}\u{1F600} ab end", 0, "move", "forward"), [4, 4]);
   assert_array_equals(move("\u{1F600}\u{1F600} ab end", 7, "move", "backward"), [5, 5]);
 }, "word moves count UTF-16 code units");
 
 test(() => {
   // An offset between the two halves of a surrogate pair is inside a word.
-  assert_array_equals(move("\u{1F600}\u{1F600} ab end", 1, "move", "forward"), [5, 5]);
+  assert_array_equals(move("\u{1F600}\u{1F600} ab end", 1, "move", "forward"), [4, 4]);
   assert_array_equals(move("\u{1F600}\u{1F600} ab end", 3, "move", "backward"), [0, 0]);
   assert_array_equals(move("ab \u{1F600}\u{1F600} end", 4, "extend", "backward"), [4, 3]);
-  assert_array_equals(move("ab \u{1F600}\u{1F600} end", 6, "extend", "forward"), [6, 8]);
+  assert_array_equals(move("ab \u{1F600}\u{1F600} end", 6, "extend", "forward"), [6, 11]);
 }, "a word move from inside a surrogate pair leaves it whole");
 </script>

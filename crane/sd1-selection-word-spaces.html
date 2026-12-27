@@ -8,21 +8,21 @@
 <body>
 <script>
 // Row129 Q30: Chrome 156, Firefox 158 and Safari 27, 2026-10-27.
-// Forward expectations use Crane's existing next-word-start convention.
+// Forward to the end of a word, backward to its start (crane-casa/crane#1719).
 // NBSP is skipped; NNBSP belongs to the word; EM/IDEOGRAPHIC spaces are
 // stops on both sides in Chrome and Firefox (Safari skips them).
 const movementCases = [];
 for (const [label, space, expected] of [
-  ['NBSP', '\u00a0', [3, 3, 0, 3]],
+  ['NBSP', '\u00a0', [2, 5, 0, 3]],
   ['EM SPACE', '\u2003', [2, 3, 2, 3]],
-  ['NARROW NBSP', '\u202f', [6, 6, 0, 0]],
+  ['NARROW NBSP', '\u202f', [5, 5, 0, 0]],
   ['IDEOGRAPHIC SPACE', '\u3000', [2, 3, 2, 3]]
 ]) {
   const starts = [[0, 'forward'], [2, 'forward'], [3, 'backward'], [5, 'backward']];
   starts.forEach(([offset, direction], i) =>
     movementCases.push([label, 'ab' + space + 'cd end', offset, direction, expected[i]]));
 }
-movementCases.push(['emoji NBSP', '😀\u00a0😀 ab', 0, 'forward', 3]);
+movementCases.push(['emoji NBSP', '😀\u00a0😀 ab', 0, 'forward', 2]);
 movementCases.push(['emoji NBSP', '😀\u00a0😀 ab', 3, 'backward', 0]);
 for (const [label, value, offset, direction, expected] of movementCases) {
   test(t => {

@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The keys of a word stop at its end, pass over the marks, and keep what is in a word together</title>
+<link rel="help" href="https://unicode.org/reports/tr29/#Word_Boundaries">
+<link rel="help" href="https://w3c.github.io/selection-api/#dom-selection-modify">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+// crane-casa/crane#1719, #1730. Forward: the first four are Safari 27.3's; Chrome
+// 160 stops at each mark too, Firefox 162 behind it, and all three stop at the end
+// of every word. The rest is the same in all three where no mark is in it.
+const rows = [
+  ['one two  three, four-five', [3, 7, 14, 20, 25], [21, 16, 9, 4, 0]],
+  ["it's 42.5 a/b (end). Next!", [4, 9, 11, 13, 18, 25, 26], [21, 15, 12, 10, 5, 0]],
+  ['a\nbc  \n\n de, f', [1, 4, 11, 14], [13, 9, 2, 0]],
+  ['Hello world. Next', [5, 11, 17], [13, 6, 0]],
+  ['e\u0301te\u0301 nai\u0308ve', [5, 12], [6, 0]],
+  ['नमस्ते दुनिया', [6, 13], [7, 0]],
+  ['ﬁnd me', [3, 6], [4, 0]],
+  ['희진DJ x', [2, 4, 6], [5, 2, 0]],
+];
+for (const [text, forward, backward] of rows) {
+  test(t => {
+    const host = document.body.appendChild(document.createElement('div'));
+    host.contentEditable = 'true';
+    host.style.whiteSpace = 'pre-wrap';
+    host.textContent = text;
+    t.add_cleanup(() => { getSelection().removeAllRanges(); host.remove(); });
+    const node = host.firstChild, selection = getSelection();
+    for (const [direction, stops, from] of [['forward', forward, 0], ['backward', backward, text.length]]) {
+      selection.collapse(node, from);
+      for (const stop of stops) {
+        selection.modify('move', direction, 'word');
+        assert_equals(selection.focusNode, node, direction);
+        assert_equals(selection.focusOffset, stop, direction);
+      }
+    }
+  }, `The stops in ${JSON.stringify(text)}`);
+}
+
+test(t => {
+  const host = document.body.appendChild(document.createElement('div'));
+  host.contentEditable = 'true';
+  host.innerHTML = '<b>one</b> two';
+  t.add_cleanup(() => { getSelection().removeAllRanges(); host.remove(); });
+  getSelection().collapse(host.firstChild.firstChild, 0);
+  getSelection().modify('move', 'forward', 'word');
+  assert_equals(getSelection().focusNode, host.firstChild.firstChild);
+  assert_equals(getSelection().focusOffset, 3);
+}, 'The end of a word is behind its last letter, in the element that has it');
+</script>
