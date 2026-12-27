@@ -5,43 +5,65 @@
 <link rel=help href="https://xhr.spec.whatwg.org/#the-send()-method">
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
+<script src="/common/utils.js"></script>
 <script>
-// xhr/xhr-timeout-longtask.any.js, twenty times in one page: the response is
-// complete long before the timeout, the timeout's deadline passes while a
-// long task holds the page, and there is no timeout. XHR send() runs the
-// timeout "in parallel": "Wait until either req's done flag is set or this's
-// timeout milliseconds have passed since now. If req's done flag is unset,
-// then set this's timed out flag and terminate this's fetch controller." The
-// done flag is the fetch's, set when the network has the whole response,
-// whatever the page's thread is doing. So the answer depends on one thing
-// only: whether the network had the response by the deadline.
+// xhr/xhr-timeout-longtask.any.js, twenty times in one page, and with the order
+// of events in the place of its margins: the response is complete, a long task
+// still holds the page, the timeout's deadline is past, and there is no
+// timeout. XHR send() runs the timeout "in parallel": "Wait until either req's
+// done flag is set or this's timeout milliseconds have passed since now. If
+// req's done flag is unset, then set this's timed out flag and terminate this's
+// fetch controller." The done flag is the fetch's, set when the network has the
+// whole response, whatever the page's thread is doing.
 //
-// Crane once read nothing while a task ran, and wptserve writes its header
-// block a line at a time, so the rest of it came out only after Crane's
-// first read, after the long task and past the deadline: the file passed or
-// failed by where the peer's delayed-ACK tick fell. That regression still
-// fails here, because the deadline passes inside the long task.
+// So the long task ends only when the network has it, and the page learns that
+// from the server, which it asks with synchronous requests:
+// 1. The answer has been read whole: its connection is not kept, and the client
+//    has closed it.
+// 2. A request that the page sent after that has arrived. The network took it
+//    up behind whatever it had to do for the answer.
+// Only then the timeout is set. It counts from the start of the fetch ("the
+// timeout attribute can be set while fetching is in progress. If that occurs it
+// will still be measured relative to the start of fetching"), and a deadline of
+// 1 ms is long past.
 //
-// The margins are wide on purpose (queue 110, GitHub #8). The upstream file
-// gives the server 100 ms against a 150 ms timeout. On a heavily
-// oversubscribed host (server1 running other lanes' WPT and builds beside
-// this one) a request was sometimes not even handled by the server 200 ms
-// after it was sent, on main and on the network-thread tip alike. By the
-// spec's own steps that is a correct timeout, so the test was asserting a
-// scheduling margin the spec does not promise, twenty times over. Here the
-// server answers at once (10 ms), the timeout is 400 ms and the long task
-// 500 ms. That leaves the network ~390 ms of slack, while the deadline still
-// falls inside the task.
+// Crane once read nothing while a task ran. Then the answer is never read, and
+// step 1 gives up.
+//
+// Until crane-casa/crane#1805 a long task of 500 ms stood in the place of the
+// questions: the timeout was 400 ms, and the server had 390 of them. Beside a
+// machine's full load it needed 375 once in 1,500 requests, and now and then
+// more; Crane needed 25 at the most to send and 19 to note the end.
+//
+// Chrome 159 and Safari 27.3 pass; Firefox 161 fires the timeout in the first
+// run, as it did in the file with the 500 ms.
+const at = '/crane/resources/fl-answer-read.py';
+
+function hasCome(what, key) {
+  const start = performance.now();
+  while (true) {
+    const ask = new XMLHttpRequest();
+    ask.open('GET', `${at}?op=ask&key=${key}`, false);
+    ask.send();
+    if (ask.responseText === 'yes') return;
+    if (performance.now() - start > 20000) throw new Error(`${what} did not come while the task ran`);
+  }
+}
+
 function oneRun(i) {
   return new Promise((resolve, reject) => {
+    const answer = token(), after = token();
     const client = new XMLHttpRequest();
-    client.open("GET", "/xhr/resources/delay.py?ms=10", true);
-    client.timeout = 400;
+    client.open('GET', `${at}?op=answer&key=${answer}`, true);
     client.ontimeout = () => reject(new Error(`run ${i}: timeout fired`));
     client.onloadend = () => resolve(client.status);
     client.send();
-    const start = performance.now();
-    while (performance.now() - start < 500) { }
+    hasCome(`run ${i}: the end of the answer`, answer);
+    const next = new XMLHttpRequest();
+    next.open('GET', `${at}?op=arrive&key=${after}`, true);
+    next.send();
+    hasCome(`run ${i}: the request behind it`, after);
+    client.timeout = 1;
   });
 }
 
