@@ -1,64 +1,71 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>A legend's computed display is blockified, as Chrome and Safari compute it</title>
+<title>A legend's computed display is what the page says, and the rendered legend of a fieldset is laid out as a block</title>
 <link rel="help" href="https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements">
-<link rel="help" href="https://drafts.csswg.org/css-transitions-2/#defining-before-change-style-the-starting-style-rule">
 <!--
-  HTML 15.3.13 says a rendered legend's display "is expected to behave as if its computed value was blockified. This
-  does not change the computed value." Blink (StyleAdjuster: "according to the spec, this shouldn't affect computed
-  style (like we do here)") and WebKit (Style::Adjuster::adjust) blockify the computed display of EVERY legend element,
-  in a fieldset or not, except display: contents (and none, which blockifies to itself). Gecko follows HTML
-  (html/rendering/.../legend-display.html: Chrome 28/80, Firefox 80/80, Safari 28/80 at wpt.fyi 2358bd4835). Crane
-  follows the majority (AGENTS.md golden rule 2), the two engines that blockify; so does
-  css/css-transitions/starting-style-adjustment.html, which all three pass.
+  HTML 15.3.12, of the rendered legend of a fieldset, and of no other: its display "is expected to behave as if its
+  computed value was blockified. This does not change the computed value." Firefox 162 does so. Chrome 160 and Safari
+  27.3 blockify the computed display of every legend, in a fieldset or not (Blink's StyleAdjuster says that the text
+  wants it left alone), so a legend in a sentence is a line of its own there. This test had their answer until GitHub
+  #1630: a script reads what the page wrote, and a legend that is no fieldset's is an element as any other.
+  html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display.html has the rendered one's.
 -->
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <body>
-<fieldset><legend id="rendered">rendered</legend></fieldset>
-<legend id="loose">loose</legend>
-<span id="span">span</span>
+<fieldset style="width: 400px"><legend id="rendered">rendered</legend></fieldset>
+<p id="around" style="width: 400px">one <legend id="loose">loose</legend> two</p>
 <script>
-const cases = [
-  ['inline', 'block'],
-  ['inline-block', 'block'],
-  ['inline-flex', 'flex'],
-  ['inline-grid', 'grid'],
-  ['inline-table', 'table'],
-  ['block', 'block'],
-  ['flex', 'flex'],
-  ['list-item', 'list-item'],
-  ['contents', 'contents'],
-  ['none', 'none'],
-];
+const values = ['inline', 'inline-block', 'inline-flex', 'inline-grid', 'inline-table', 'block', 'flex', 'list-item', 'contents', 'none'];
+const of = (t, id, display) => {
+  const legend = document.getElementById(id);
+  t.add_cleanup(() => { legend.style.removeProperty('display'); });
+  legend.style.display = display;
+  return legend;
+};
 for (const id of ['rendered', 'loose']) {
-  for (const [specified, computed] of cases) {
+  for (const display of values) {
     test(t => {
-      const legend = document.getElementById(id);
-      t.add_cleanup(() => { legend.style.removeProperty('display'); });
-      legend.style.display = specified;
-      assert_equals(getComputedStyle(legend).display, computed);
-    }, `${id} legend: display: ${specified} computes to ${computed}`);
+      assert_equals(getComputedStyle(of(t, id, display)).display, display);
+    }, `${id} legend: display: ${display} computes to itself`);
   }
 }
 
+for (const display of ['inline', 'inline-block', 'inline-flex']) {
+  test(t => {
+    const legend = of(t, 'rendered', display);
+    const width = legend.getBoundingClientRect().width;
+    legend.style.display = 'block';
+    assert_equals(width, legend.getBoundingClientRect().width);
+    legend.style.width = '100px';
+    t.add_cleanup(() => { legend.style.removeProperty('width'); });
+    legend.style.display = display;
+    assert_equals(legend.getBoundingClientRect().width, 100);
+  }, `the rendered legend with display: ${display} is laid out as a block, with a width of its own`);
+}
+
 test(t => {
-  t.add_cleanup(() => { span.style.removeProperty('display'); });
-  span.style.display = 'inline';
-  assert_equals(getComputedStyle(span).display, 'inline');
-}, 'a span is not blockified');
+  const legend = of(t, 'loose', 'inline'), around = document.getElementById('around');
+  const line = around.getBoundingClientRect().height;
+  legend.style.display = 'block';
+  assert_greater_than(around.getBoundingClientRect().height, line);
+}, 'a legend outside of a fieldset with display: inline is on the line that it is in');
+
+test(t => {
+  assert_equals(getComputedStyle(document.getElementById('loose')).display, 'block');
+}, 'a legend is a block where the page says nothing');
 
 promise_test(async t => {
   const style = document.createElement('style');
   style.textContent = `
-    legend.adjust { transition: display 1s step-end allow-discrete; }
-    @starting-style { legend.adjust { display: inline; } }`;
+    .adjust { display: block; transition: display 1s step-end allow-discrete; }
+    @starting-style { .adjust { display: inline; } }`;
   document.head.append(style);
-  const legend = document.body.appendChild(document.createElement('legend'));
-  legend.className = 'adjust';
-  t.add_cleanup(() => { legend.remove(); style.remove(); });
-  getComputedStyle(legend).display;
+  const made = ['legend', 'p'].map((name) => document.body.appendChild(document.createElement(name)));
+  for (const element of made) element.className = 'adjust';
+  t.add_cleanup(() => { for (const element of made) element.remove(); style.remove(); });
+  for (const element of made) getComputedStyle(element).display;
   await new Promise(requestAnimationFrame);
-  assert_equals(legend.getAnimations().length, 0, 'the starting style blockifies to block: no display transition');
-}, 'a legend\'s @starting-style display is blockified too');
+  assert_equals(made[0].getAnimations().length, made[1].getAnimations().length);
+}, 'the display of a legend has a transition from its starting style where that of a p has one');
 </script>
