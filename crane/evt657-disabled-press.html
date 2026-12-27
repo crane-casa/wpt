@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A press on a disabled control, and on what stands in one</title>
+<link rel="help" href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#enabling-and-disabling-form-controls:-the-disabled-attribute">
+<link rel="help" href="https://github.com/whatwg/html/issues/2368">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/resources/testdriver.js"></script>
+<script src="/resources/testdriver-vendor.js"></script>
+<script src="/resources/testdriver-actions.js"></script>
+<body>
+<div id="around"></div>
+<script>
+// crane-casa/crane#1721. The rows of html/semantics/disabled-elements/
+// event-propagate-disabled.tentative.html, which Chrome 160, Firefox 162 and Safari
+// 27.3 pass whole, by who hears what on the way up.
+const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+const style = 'style="width: 100px; height: 30px; display: inline-block"';
+for (const [markup, press] of [
+  [`<input id=a disabled ${style}>`, []],
+  [`<button id=a disabled ${style}>x</button>`, []],
+  [`<select id=a disabled ${style}></select>`, []],
+  [`<textarea id=a disabled ${style}></textarea>`, []],
+  [`<fieldset disabled><button id=a ${style}>x</button></fieldset>`, []],
+  [`<button id=b disabled><span id=a ${style}>x</span></button>`, ['a']],
+  [`<button id=b><span id=a ${style}>x</span></button>`, ['a', 'b', 'around']],
+]) promise_test(async () => {
+  around.innerHTML = markup;
+  const heard = Object.fromEntries(types.map(type => [type, []]));
+  const on = [...around.querySelectorAll('[id]')].reverse().concat(around), controller = new AbortController();
+  for (const element of on)
+    for (const type of types) element.addEventListener(type, () => heard[type].push(element.id), { signal: controller.signal });
+  const target = document.getElementById('a');
+  await new test_driver.Actions().pointerMove(0, 0, { origin: target }).pointerDown().pointerUp().send();
+  controller.abort();
+  const all = on.map(element => element.id);
+  assert_array_equals(heard.pointerdown, all, 'pointerdown');
+  assert_array_equals(heard.pointerup, all, 'pointerup');
+  for (const type of ['mousedown', 'mouseup', 'click']) assert_array_equals(heard[type], press, type);
+}, markup.replace(` ${style}`, ''));
+</script>
