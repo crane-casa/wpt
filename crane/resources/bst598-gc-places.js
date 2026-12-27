@@ -10,8 +10,11 @@
 // and with a young one, as the first of its kind in the frame and as the second.
 //
 // A build that names no places (every one but the bug-finding run's) answers 0: there each is done once, with a collection after it.
+//
+// A file has a part of the attributes, or one of the calls (`data-what`): a call has up to 150 places, and with a full collection at each of them it takes as long
+// as many attributes. So none is near its end where 32 others run beside it.
 'use strict';
-const { slice, of } = document.currentScript.dataset;
+const { slice, of, what } = document.currentScript.dataset;
 const named = (TestUtils.collectAt(1000, false), TestUtils.collectAt(0, false) !== 0);
 // (Where places are named, a collection at one is the shorter way to have everything collected: gc() has several come.)
 const collectAll = (w) => { for (let k = 0; k < 2; k++) if (named) { TestUtils.collectAt(1, true); w.document.createElement('i'); TestUtils.collectAt(0, false); } else TestUtils.gc(); };
@@ -97,11 +100,10 @@ const marks = new WeakMap(), mark = (v, place) => { if (/Storage|StringMap/.test
 
 // What there is to look at: [root, attribute], or [call].
 const list = [], missing = [];
-{ const f = frame(), w = f.contentWindow;
+if (what === 'calls') for (const name in calls) list.push([name]); else { const f = frame(), w = f.contentWindow;
   for (const name in roots) { w.document.body.replaceChildren(); let o; try { o = roots[name](w); } catch (e) { missing.push(`${name}: ${e}`); continue; } if (!o) { missing.push(name); continue; }
     for (const key of own(o, w).keys()) { const v = read(o, key); if (v && typeof v === 'object' && v !== w && v !== window && v !== o && !Array.isArray(v) && Object.isExtensible(v) && read(o, key) === v) list.push([name, key]); } }
   f.remove(); }
-for (const name in calls) list.push([name]);
 
 /// A young collection that is over: what is due once after one is due.
 const young = (w) => { TestUtils.collectAt(1, false); w.document.createElement('i'); TestUtils.collectAt(0, false); };
@@ -137,7 +139,7 @@ async function everyPlace([name, key], full, warm) {
   throw new Error('no end of its places');
 }
 
-if (slice === '0') test(() => assert_equals(missing.join('; '), ''), 'Every object to look at is there');
+if (slice === '0' && what !== 'calls') test(() => assert_equals(missing.join('; '), ''), 'Every object to look at is there');
 list.forEach((item, i) => { if (i % of === +slice) promise_test(async () => {
   for (const warm of calls[item[0]]?.once && !item[1] ? [false] : [false, true]) for (const full of named ? [true, false] : [true]) {
     const { places, lost } = await everyPlace(item, full, warm);
