@@ -15,6 +15,13 @@
 
   The frames come from four cross-origin hosts, three each, so that no host's connection limit spaces
   out their responses.
+
+  What counts is how many busy tasks a frame waits from the end of its own answer to its load: how long
+  the server took is no part of it (GitHub #2028), so the second test holds ten of the answers back. A
+  frame of another origin has the time of its load for its responseEnd unless its answer has
+  Timing-Allow-Origin (HTML, the iframe load event steps), and this one's has. Seen on Linux, December
+  2026, in three runs of each: Chrome 160 and Firefox 162 1 to 3 tasks, Crane 2 to 5, and 19 to 27 for
+  the last frame where Crane commits them one after another. (Safari: not asked with this count.)
 -->
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
@@ -23,16 +30,17 @@
 const hosts = ["{{hosts[alt][]}}", "{{hosts[alt][www]}}", "{{hosts[alt][www1]}}", "{{hosts[alt][www2]}}"];
 const PER_HOST = 3;
 const BUSY_MS = 50;
+const MOST_TASKS = 10;
 
-promise_test(async (t) => {
-  // The container's event loop is busy: one BUSY_MS task after another, each counted.
-  let ticks = 0;
+async function loadFrames(t, name, pipeOf) {
+  // The container's event loop is busy: one BUSY_MS task after another, and when each of them ended.
+  const busy = [];
   let running = true;
   const channel = new MessageChannel();
   channel.port1.onmessage = () => {
     const end = performance.now() + BUSY_MS;
     while (performance.now() < end) {}
-    ticks++;
+    busy.push(performance.now());
     if (running) channel.port2.postMessage(0);
   };
   t.add_cleanup(() => {
@@ -45,10 +53,12 @@ promise_test(async (t) => {
   for (const host of hosts) {
     for (let i = 0; i < PER_HOST; i++) {
       const frame = document.createElement("iframe");
-      frame.src = `http://${host}:{{ports[http][0]}}/crane/resources/frame1-child.html?${frames.length}`;
+      frame.src = `http://${host}:{{ports[http][0]}}/crane/resources/frame1-child.html` +
+        `?pipe=${pipeOf(frames.length)}&${name}${frames.length}`;
+      t.add_cleanup(() => frame.remove());
       frames.push(new Promise((resolve) => {
         frame.onload = () => {
-          loaded.push(ticks);
+          loaded.push({ url: frame.src, tasks: busy.length });
           resolve();
         };
       }));
@@ -59,10 +69,20 @@ promise_test(async (t) => {
   await Promise.all(frames);
   running = false;
 
-  const first = Math.min(...loaded);
-  const last = Math.max(...loaded);
-  assert_less_than_equal(last - first, 3,
-    `the ${loaded.length} frames' load events came within a few busy tasks of each other ` +
-    `(busy task count at each load, in order: ${loaded.join(", ")})`);
-}, "cross-origin frames inserted together load within a few of their container's busy tasks of each other");
+  const waited = loaded.map(({ url, tasks }) => {
+    const [entry] = performance.getEntriesByName(url, "resource");
+    // (It is 0 where the times are the load's and not the answer's.)
+    assert_greater_than(entry.requestStart, 0, `${url} says when it was answered`);
+    return tasks - busy.filter((end) => end <= entry.responseEnd).length;
+  });
+  assert_less_than_equal(Math.max(...waited), MOST_TASKS,
+    `each of the ${loaded.length} frames loaded within a few busy tasks of the end of its own answer ` +
+    `(busy tasks between the two, in the order of the loads: ${waited.join(", ")})`);
+}
+
+promise_test((t) => loadFrames(t, "together", () => "header(Timing-Allow-Origin,*)"),
+  "cross-origin frames inserted together each load within a few of their container's busy tasks of their own answer");
+
+promise_test((t) => loadFrames(t, "held", (i) => "header(Timing-Allow-Origin,*)" + (i < 2 ? "" : "|trickle(d0.3)")),
+  "the same where the server answers ten of the twelve 300 ms after the others");
 </script>
