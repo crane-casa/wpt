@@ -63,4 +63,4 @@ def test_any_version_is_driven(monkeypatch):
     # A version named here is one a session is refused for once Crane's own moves on.
     monkeypatch.setattr(crane, "base_executor_kwargs", lambda *args, **kwargs: {})
     capabilities = crane.executor_kwargs(None, "testharness", None, {})["capabilities"]
-    assert capabilities == {"browserName": "crane"}
+    assert capabilities == {"acceptInsecureCerts": True}

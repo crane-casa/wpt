@@ -68,7 +68,10 @@ def browser_kwargs(logger, test_type, run_info_data, config, **kwargs):
 def executor_kwargs(logger, test_type, test_environment, run_info_data,
                     **kwargs):
     executor_kwargs = base_executor_kwargs(test_type, test_environment, run_info_data, **kwargs)
-    executor_kwargs["capabilities"] = {"browserName": "crane"}
+    # A session looks at the certificates of the pages it opens, and nobody
+    # signed the one of the web tests' server. No browserName: whatever answers
+    # at the port is Crane, and the tests of New Session name one of their own.
+    executor_kwargs["capabilities"] = {"acceptInsecureCerts": True}
     return executor_kwargs
 
 
