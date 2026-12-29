@@ -4,6 +4,8 @@
 <script src="/resources/testharnessreport.js"></script>
 <body>
 <script>
+// The page says no-store: one that the HTTP cache has is shown again without a request (crane-casa/crane#2214;
+// cf-required-history-cached.html).
 promise_test(async t => {
   const frame = document.createElement('iframe');
   t.add_cleanup(() => frame.remove());
@@ -22,7 +24,7 @@ promise_test(async t => {
     const header = nextHeader();
     const loaded = new Promise(resolve => frame.onload = resolve);
     frame.csp = policy;
-    frame.src = '/content-security-policy/embedded-enforcement/support/echo-required-csp.py?' + suffix;
+    frame.src = '/content-security-policy/embedded-enforcement/support/echo-required-csp.py?' + suffix + '&pipe=header(Cache-Control,no-store)';
     if (!frame.isConnected) document.body.append(frame);
     await loaded;
     return header;

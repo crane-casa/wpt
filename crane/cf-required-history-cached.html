@@ -1,0 +1,64 @@
+<!doctype html>
+<title>A frame that comes back from the HTTP cache is held to the csp attribute of now</title>
+<!-- crane-casa/crane#2279. CSP: Embedded Enforcement works out what a frame must accept for each navigation, a step through the history among them, and
+     holds the response to it, wherever that comes from. Chrome 160 does so with its back/forward cache off; Firefox 162 and WebKit 27.2 have no csp
+     attribute. -->
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/common/get-host-info.sub.js"></script>
+<script src="/common/utils.js"></script>
+<body>
+<script>
+const page = get_host_info().HTTP_REMOTE_ORIGIN + '/crane/resources/cf-required-cached-page.py?key=';
+
+// A frame with `csp="first"` is taken to a page, and on to another one without the attribute; then it has `csp="now"`, and goes back. What it has
+// said by the time that it has loaded.
+async function back(t, query, first, now) {
+  const key = token();
+  const frame = document.createElement('iframe');
+  t.add_cleanup(() => frame.remove());
+  let said = [];
+  const listener = event => { if (event.source === frame.contentWindow) said.push(event.data); };
+  addEventListener('message', listener);
+  t.add_cleanup(() => removeEventListener('message', listener));
+  const loads = async act => {
+    said = [];
+    const loaded = new Promise(resolve => frame.onload = resolve);
+    act();
+    await loaded;
+    // What the page said before its load event was sent before this.
+    await new Promise(resolve => {
+      const channel = event => { if (event.data === key) { removeEventListener('message', channel); resolve(); } };
+      addEventListener('message', channel);
+      postMessage(key, '*');
+    });
+    return said.join();
+  };
+  frame.csp = first;
+  assert_equals(await loads(() => { frame.src = page + key + query; document.body.append(frame); }), 'its script runs', 'the page is shown first');
+  frame.removeAttribute('csp');
+  await loads(() => frame.src = page + token());
+  frame.csp = now;
+  const shown = await loads(() => history.back());
+  assert_equals(await (await fetch(page + key + '&op=count')).text(), '1', 'the page came from the cache');
+  return shown;
+}
+
+const own = "&policy=" + encodeURIComponent("img-src 'none'");
+
+promise_test(async t => {
+  assert_equals(await back(t, own, "img-src 'none'", "img-src 'none'"), 'its script runs');
+}, 'A page whose own policy meets what is asked of it now is shown');
+
+promise_test(async t => {
+  assert_equals(await back(t, own, "img-src 'none'", "object-src 'none'"), '');
+}, 'A page whose own policy met what was asked of it then, and not what is asked now, is not shown');
+
+promise_test(async t => {
+  assert_equals(await back(t, '&accepts', "img-src 'none'", "object-src 'none'"), 'its script runs');
+}, 'A page that takes any policy is shown');
+
+promise_test(async t => {
+  assert_equals(await back(t, '&accepts', "img-src 'none'", "script-src 'none'"), '');
+}, 'A page that takes any policy is held to the one that is asked for now');
+</script>
