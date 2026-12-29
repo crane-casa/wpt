@@ -5,14 +5,12 @@
 <script src="/resources/testharnessreport.js"></script>
 <script>
 // HTML 7.4.6.5 "save persisted state" / "restore persisted state" leave the
-// persisted user state implementation-defined. Crane keeps Blink's
-// FormController state: after a back/forward traversal the new document's
-// controls get their old values back, with no input or change event; a
-// password, and a control whose autocomplete is "off", are not saved.
-// A reload restores nothing - golden rule 2, the majority: Chrome
-// (DocumentLoader::DidInstallNewDocument, IsBackForwardOrRestore only) and
-// Safari (HistoryController::restoreDocumentState returns for Reload) do not,
-// Firefox does. The page is no-store, so no back/forward cache keeps it.
+// persisted user state to the browser. What Crane keeps, and why, stands at
+// the top of src/html/forms/form_state.zig: after a back/forward traversal the
+// new document's controls get back what the user gave them, with no input or
+// change event; a password, and a control whose autocomplete is "off", are not
+// saved. A reload restores nothing, as in Chrome 160 and in Safari 27.3; in
+// Firefox 162 it does. The page is no-store, so no back/forward cache keeps it.
 function loaded() { return new Promise(resolve => window.loadResolver = resolve); }
 function turn(t) { return new Promise(resolve => t.step_timeout(resolve, 0)); }
 
