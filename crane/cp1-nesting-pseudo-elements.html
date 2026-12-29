@@ -32,8 +32,9 @@ test(() => {
 }, 'A nesting selector cannot represent the parent pseudo-element');
 test(() => {
   assert_equals(testSheet.cssRules[1].cssRules.length, 1);
-  assert_equals(getComputedStyle(document.getElementById('child')).color, 'rgb(0, 128, 0)');
-}, 'A mixed parent list keeps its element branch and the maximum specificity');
+  // `&` stands for `.plain` alone here, so the later `.plain .child` wins, as in Chrome 160, Firefox 162 and Safari 27.3.
+  assert_equals(getComputedStyle(document.getElementById('child')).color, 'rgb(255, 0, 0)');
+}, 'A mixed parent list keeps its element branch, and its pseudo-element has no part in the specificity');
 test(() => {
   const nested = testSheet.cssRules[3].cssRules[0].cssRules[0];
   assert_true(nested instanceof CSSNestedDeclarations);

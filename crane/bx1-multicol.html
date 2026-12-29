@@ -16,16 +16,17 @@ test(t => {
   reset(t);
   assert_true(CSS.supports("columns", "2em 3 / 4em"));
   target.style.setProperty("columns", "2em 3 / 4em", "important");
-  assert_equals(target.style.length, 3);
-  for (const name of ["column-width", "column-count", "column-height"])
+  assert_equals(target.style.length, 4);
+  for (const name of ["column-width", "column-count", "column-height", "column-wrap"])
     assert_equals(target.style.getPropertyPriority(name), "important");
   target.style.setProperty("columns", "2");
   assert_equals(target.style.getPropertyValue("column-width"), "auto");
   assert_equals(target.style.getPropertyValue("column-count"), "2");
   assert_equals(target.style.getPropertyValue("column-height"), "auto");
+  assert_equals(target.style.getPropertyValue("column-wrap"), "auto");
   assert_equals(target.style.removeProperty("columns"), "2");
   assert_equals(target.style.length, 0);
-}, "columns resets and removes width, count and height as one shorthand");
+}, "columns resets and removes width, count, height and wrap as one shorthand");
 
 test(t => {
   reset(t);

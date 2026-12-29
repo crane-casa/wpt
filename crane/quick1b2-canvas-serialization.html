@@ -82,7 +82,7 @@ promise_test(async () => {
     canvas.toBlob(b => {
       assert_false(sync, 'the callback runs in a task');
       resolve(b);
-    }, 'image/jpeg', 0.5);
+    });
     sync = false;
   });
   assert_true(blob instanceof Blob);
@@ -91,6 +91,8 @@ promise_test(async () => {
   const img = await loadImage(url);
   URL.revokeObjectURL(url);
   assert_array_equals(pixelsOf(img, 3, 2), expected);
+  const asked = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.5));
+  assert_equals(asked.type, 'image/jpeg');
 }, 'toBlob hands over an image/png Blob of the bitmap in a task');
 
 promise_test(async () => {

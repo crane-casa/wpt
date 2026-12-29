@@ -15,7 +15,7 @@ for (const stop of [true, false]) promise_test(async t => {
   const object = frame.contentDocument.createElement("object");
   let loads = 0;
   object.onload = () => loads++;
-  object.data = "/common/slow.py?delay=500&pipe=header(Content-Type,image/png)";
+  object.data = "/images/green.png?pipe=trickle(d0.5)";
   frame.contentDocument.body.appendChild(object);
   // The element's setup task must run and start its fetch before stop.
   await new Promise(resolve => t.step_timeout(resolve, 100));
