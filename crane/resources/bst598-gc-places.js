@@ -13,6 +13,10 @@
 //
 // A file has a part of the attributes, or one of the calls (`data-what`): a call has up to 150 places, and with a full collection at each of them it takes as long
 // as many attributes. So none is near its end where 32 others run beside it.
+//
+// A frame's document in which no script runs has no JavaScript realm until something asks for one (crane-casa/crane#1981), and a read that makes one has hundreds
+// of places. That is a question of its own (`realms`, crane-casa/crane#2269): each of its files takes every so many of the places, so that together they have all.
+// Where a file asks for the read alone, the frame has its realm before.
 'use strict';
 const { slice, of, what } = document.currentScript.dataset;
 const named = (TestUtils.collectAt(1000, false), TestUtils.collectAt(0, false) !== 0);
@@ -23,7 +27,7 @@ const el = (name, html = '') => (w) => { const e = w.document.createElement(name
 const sheet = (w) => { const s = w.document.createElement('style'); s.textContent = '@import url("data:text/css,b{}"); a { color: red } @media print { b { top: 0 } } @font-face { font-family: x; src: url(data:,) } @keyframes k { from { top: 0 } }'; w.document.head.append(s); return s.sheet; };
 const roots = {
   window: (w) => w, document: (w) => w.document, navigator: (w) => w.navigator, screen: (w) => w.screen, performance: (w) => w.performance, history: (w) => w.history, location: (w) => w.location, navigation: (w) => w.navigation, crypto: (w) => w.crypto, visualViewport: (w) => w.visualViewport,
-  div: el('div', '<b>x</b>'), a: el('a'), form: el('form', '<input name=a><button>b</button>'), select: el('select', '<option selected>1<option>2'), input: el('input'), file: (w) => { const e = el('input')(w); e.type = 'file'; return e; }, textarea: el('textarea'), table: el('table', '<caption>c</caption><thead><tr><td>1</thead><tbody><tr><td>2</tbody><tfoot><tr><td>3</tfoot>'), template: el('template', '<p>x</p>'), video: el('video'), iframe: el('iframe'), object: el('object'), output: el('output'), label: el('label', '<input>'), fieldset: el('fieldset', '<input>'), datalist: el('datalist', '<option>1'), map: el('map', '<area>'), link: el('link'), img: el('img'), button: el('button'), slot: el('slot'), meter: el('meter'),
+  div: el('div', '<b>x</b>'), a: el('a'), form: el('form', '<input name=a><button>b</button>'), select: el('select', '<option selected>1<option>2'), input: el('input'), file: (w) => { const e = el('input')(w); e.type = 'file'; return e; }, textarea: el('textarea'), table: el('table', '<caption>c</caption><thead><tr><td>1</thead><tbody><tr><td>2</tbody><tfoot><tr><td>3</tfoot>'), template: el('template', '<p>x</p>'), video: el('video'), iframe: (w) => { const e = el('iframe')(w); w[w.length - 1].Object; return e; }, object: el('object'), output: el('output'), label: el('label', '<input>'), fieldset: el('fieldset', '<input>'), datalist: el('datalist', '<option>1'), map: el('map', '<area>'), link: el('link'), img: el('img'), button: el('button'), slot: el('slot'), meter: el('meter'),
   row: (w) => el('table', '<tbody><tr><td>2')(w).rows[0], body: (w) => w.document.body, attr: (w) => { const e = el('div')(w); e.setAttribute('x', '1'); return e.attributes[0]; },
   svg: (w) => { const e = el('div', '<svg viewBox="0 0 1 1" width="1"><rect width="1" x="1" transform="scale(1)"/><text x="1">t</text><path d="M0 0"/></svg>')(w); return e.firstChild; }, rect: (w) => roots.svg(w).firstChild, svgText: (w) => roots.svg(w).children[1],
   sheet, importRule: (w) => sheet(w).cssRules[0], styleRule: (w) => sheet(w).cssRules[1], mediaRule: (w) => sheet(w).cssRules[2], fontFaceRule: (w) => sheet(w).cssRules[3], keyframesRule: (w) => sheet(w).cssRules[4], keyframeRule: (w) => sheet(w).cssRules[4].cssRules[0], newSheet: (w) => new w.CSSStyleSheet(),
@@ -92,6 +96,30 @@ const calls = {
   'a node that is imported': { call: (w) => { const d = w.document.implementation.createHTMLDocument('t'); const e = w.document.importNode(d.createElement('b'), true); e.mark = 1; w.document.body.append(e); }, right: (w) => w.document.body.lastChild.mark === 1 && w.document.body.lastChild.ownerDocument === w.document },
   'a node that is adopted': { call: (w) => { const d = w.document.implementation.createHTMLDocument('t'); const e = d.createElement('b'); e.mark = 1; w.document.body.append(w.document.adoptNode(e)); }, right: (w) => w.document.body.lastChild.mark === 1 && w.document.body.lastChild.ownerDocument === w.document },
 };
+/// What makes the realm of a frame's document, which has none before: `page` is the document's, if it is not the first one. `call` gives the object that gets a mark,
+/// which nothing here keeps, and `there` finds it again.
+const realms = {
+  contentDocument: { call: (f) => f.contentDocument, there: (f) => f.contentDocument },
+  contentWindow: { call: (f) => f.contentWindow, there: (f) => f.contentWindow },
+  'a window by its index': { call: (f) => window[[...document.querySelectorAll('iframe')].indexOf(f)], there: (f) => f.contentWindow },
+  'a node that is moved into its document': { make: (f) => { const b = f.node = document.createElement('b'); b.append(document.createElement('i')); b.firstChild.mark = 1; }, call: (f) => { const b = f.node; f.node = null; f.contentDocument.body.append(b); return b; }, there: (f) => { const b = f.contentDocument.body.lastChild; return b.ownerDocument === f.contentDocument && b.firstChild.mark === 1 ? b : {}; } },
+  'the document of a page': { page: '<!doctype html><style>@keyframes k { to { opacity: 0 } } p { animation: k 9s }</style><form><input name=a value=b></form><p>x</p><img src="data:,"><select><option>1</select>', call: (f) => f.contentDocument, there: (f) => { const d = f.contentDocument; return d.forms[0].elements.a.value === 'b' && d.styleSheets[0].cssRules.length === 2 && d.querySelector('option').selected && d.getAnimations().length === 1 ? d : {}; } },
+};
+/// What a window and its document have one of, as long as they live. While a realm waits, what keeps these is written down, and drawn when it is made.
+const keptBy = (f) => {
+  const w = f.contentWindow, d = f.contentDocument;
+  return { window: w, document: d, customElements: w.customElements, customElementRegistry: d.body.customElementRegistry, navigator: w.navigator, performance: w.performance, history: w.history, location: w.location, screen: w.screen, visualViewport: w.visualViewport, navigation: w.navigation, crypto: w.crypto,
+    fonts: d.fonts, timeline: d.timeline, implementation: d.implementation, styleSheets: d.styleSheets, forms: d.forms, body: d.body, sheet: d.styleSheets[0], rule: d.styleSheets[0]?.cssRules[0], form: d.forms[0], option: d.querySelector('option'), animation: d.getAnimations()[0] };
+};
+/// What is wrong with the realm of a frame, which was made with a collection in the midst of it, or nothing.
+const wrongRealm = (f) => {
+  const w = f.contentWindow, d = f.contentDocument, wrong = [], is = (what, good) => { if (!good) wrong.push(what); };
+  is('its document', w.document === d && d.defaultView === w && w.eval('document') === d); is('its place', w.frameElement === f && w.parent === window && w.eval('this') === w);
+  is('its interfaces', d instanceof w.Document && !(d instanceof Document) && d.body instanceof w.HTMLBodyElement && Object.getPrototypeOf(w) === w.Window.prototype && w.eval('new Event("x")') instanceof w.Event);
+  is('its tree', d.documentElement.contains(d.body) && d.body.appendChild(d.createElement('b')) === d.body.lastChild && d.body.lastChild instanceof w.HTMLElement);
+  is('its events', (() => { let n = 0; w.addEventListener('x', () => { n++; }); w.dispatchEvent(new w.Event('x')); return n === 1; })()); is('its global', w.eval('var q = 1; q + globalThis.q') === 2 && w.location.href.startsWith('about:'));
+  return wrong;
+};
 const seen = async (w, name, tries) => { for (let i = 0; i < tries && w[name] === undefined; i++) await new Promise((r) => setTimeout(r, 5)); };
 const own = (o, w) => { const keys = new Map; for (let p = o; p && p !== w.Object.prototype; p = Object.getPrototypeOf(p)) for (const key of Reflect.ownKeys(p)) if (typeof key === 'string' && !keys.has(key)) { const d = Object.getOwnPropertyDescriptor(p, key); if (d.get) keys.set(key, d.get); } return keys; };
 const read = (o, key) => { try { return o[key]; } catch { return null; } };
@@ -100,7 +128,7 @@ const marks = new WeakMap(), mark = (v, place) => { if (/Storage|StringMap/.test
 
 // What there is to look at: [root, attribute], or [call].
 const list = [], missing = [];
-if (what === 'calls') for (const name in calls) list.push([name]); else { const f = frame(), w = f.contentWindow;
+if (what === 'calls') for (const name in calls) list.push([name]); else if (!what) { const f = frame(), w = f.contentWindow;
   for (const name in roots) { w.document.body.replaceChildren(); let o; try { o = roots[name](w); } catch (e) { missing.push(`${name}: ${e}`); continue; } if (!o) { missing.push(name); continue; }
     for (const key of own(o, w).keys()) { const v = read(o, key); if (v && typeof v === 'object' && v !== w && v !== window && v !== o && !Array.isArray(v) && Object.isExtensible(v) && read(o, key) === v) list.push([name, key]); } }
   f.remove(); }
@@ -139,7 +167,39 @@ async function everyPlace([name, key], full, warm) {
   throw new Error('no end of its places');
 }
 
-if (slice === '0' && what !== 'calls') test(() => assert_equals(missing.join('; '), ''), 'Every object to look at is there');
+/// One of `realms` at every place that is this file's: how many there are in all, and those at which something was lost. `after`: right behind a young collection.
+async function realmPlaces({ page, make, call, there }, full, after) {
+  const lost = [];
+  for (let place = +slice + 1; place < 5000;) {
+    const some = []; let left;
+    for (let k = 0; k < 8; k++) { const f = document.createElement('iframe'); if (page) f.srcdoc = page; const came = page && new Promise((r) => { f.onload = r; }); document.body.append(f); await came; make?.(f); some.push({ f }); }
+    for (const one of some) {
+      if (left || (!named && some[0].place)) break;
+      one.place = place; place += +of; if (after) young(window);
+      left = (() => { TestUtils.collectAt(one.place, full); let o; try { o = call(one.f); } catch (e) { one.said = String(e); } const l = TestUtils.collectAt(0, false); if (o) o.mark = one.place; return l; })();
+    }
+    collectAll(window);
+    for (const { f, place, said } of some) {
+      if (place) { let wrong = said ? [said] : []; try { if (there(f).mark !== place) wrong.push('its mark'); wrong.push(...wrongRealm(f)); const all = keptBy(f); for (const name in all) if (all[name]) all[name].kept = place; } catch (e) { wrong.push(String(e)); } if (wrong.length) lost.push(`${place} (${wrong.join(', ')})`); }
+    }
+    collectAll(window);
+    for (const { f, place } of some) {
+      if (place) { const all = keptBy(f), gone = Object.keys(all).filter((name) => all[name] && all[name].kept !== place); if (gone.length) lost.push(`${place} (gone: ${gone.join(', ')})`); }
+      f.remove();
+    }
+    if (!named || left) return { places: some.findLast((one) => one.place).place - left, lost };
+  }
+  throw new Error('no end of its places');
+}
+if (what === 'realms') for (const name in realms) promise_test(async () => {
+  for (const [full, after] of named ? [[true, false], [false, false], [false, true]] : [[true, false]]) {
+    const { places, lost } = await realmPlaces(realms[name], full, after);
+    assert_equals(lost.join(' '), '', `lost with a ${full ? 'full' : 'young'} collection${after ? ' behind another' : ''} at these of its ${places} places`);
+    if (named) assert_greater_than(places, 30, 'places: the realm is made by what is asked here');
+  }
+}, `A realm that is made by ${name}`);
+
+if (slice === '0' && !what) test(() => assert_equals(missing.join('; '), ''), 'Every object to look at is there');
 list.forEach((item, i) => { if (i % of === +slice) promise_test(async () => {
   for (const warm of calls[item[0]]?.once && !item[1] ? [false] : [false, true]) for (const full of named ? [true, false] : [true]) {
     const { places, lost } = await everyPlace(item, full, warm);
