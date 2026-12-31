@@ -60,6 +60,7 @@ promise_test(async () => {
   const shadow = $("host").attachShadow({ mode: "open" });
   shadow.innerHTML = "<slot></slot><b id=inner>in shadow</b>";
   const slotted = document.createElement("i");
+  slotted.textContent = "slotted";
   $("host").append(slotted);
   await down(slotted);
   assert_true(slotted.matches(":active"), "the slotted element");
