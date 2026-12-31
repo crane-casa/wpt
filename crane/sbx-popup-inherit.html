@@ -17,8 +17,19 @@
 <script>
 "use strict";
 
-function settle() {
-  return new Promise(resolve => step_timeout(resolve, 300));
+// Until the popup has loaded, however long that takes, and what it had said by
+// then has come: a message to this window behind those says so.
+async function loaded(t, popup) {
+  await t.step_wait(() => popup.location.href !== "about:blank" && popup.document.readyState === "complete", "the popup loads");
+  await new Promise(resolve => {
+    const listener = e => {
+      if (e.data !== "all came") return;
+      removeEventListener("message", listener);
+      resolve();
+    };
+    addEventListener("message", listener);
+    postMessage("all came", "*");
+  });
 }
 
 async function sandboxedFrame(t, sandbox) {
@@ -43,7 +54,7 @@ async function openFrom(t, sandbox) {
   t.add_cleanup(() => removeEventListener("message", listener));
   popup = frame.contentWindow.open(new URL("resources/sbx-frame.html", location.href).href);
   t.add_cleanup(() => { if (popup) popup.close(); });
-  await settle();
+  if (popup) await loaded(t, popup);
   return { popup, got };
 }
 
