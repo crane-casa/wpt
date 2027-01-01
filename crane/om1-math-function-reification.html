@@ -41,7 +41,21 @@ test(() => checkWidth("round(1em, 1px)", true, null), "Q95 round(1em, 1px) remai
 test(() => checkWidth("calc(round(1em, 1px) + 2px)", true, null), "Q95 calc(round(1em, 1px) + 2px) remains associated and opaque");
 test(() => checkWidth("mod(1em, 1px)", true, null), "Q95 mod(1em, 1px) remains associated and opaque");
 test(() => checkWidth("hypot(1em, 1px)", true, null), "Q95 hypot(1em, 1px) remains associated and opaque");
-test(() => checkWidth("round(2px, 1px)", false, 2), "Q95 round(2px, 1px) simplifies to a unit value");
-test(() => checkWidth("calc(sin(90deg) * 1px)", false, 1), "Q95 calc(sin(90deg) * 1px) simplifies to a unit value");
+// A math function that is declared is a sum, whatever it comes to: CSS Typed OM 1 5.6, step 3 ("If an expression has only a single value in it, and no operation, treat it as an addition node with
+// the single argument"). Firefox 162 has it so; Chrome 160 and Safari 27.3 give a CSSUnitValue (asked January 1, 2027).
+function checkSum(source, number) {
+  el.style.width = source;
+  for (const value of [CSSStyleValue.parse('width', source), el.attributeStyleMap.get('width')]) {
+    check(value.constructor === CSSMathSum, 'concrete class');
+    check(value.values.length === 1 && value.values[0].constructor === CSSUnitValue && value.values[0].value === number && value.values[0].unit === 'px', 'the one value');
+    check(String(value) === `calc(${number}px)`, 'serialization: ' + String(value));
+    const target = d.createElement('div');
+    target.attributeStyleMap.set('width', value);
+    check(target.style.width === `calc(${number}px)`, 'same-property set');
+  }
+  el.style.removeProperty('width');
+}
+test(() => checkSum("round(2px, 1px)", 2), "Q95 round(2px, 1px) is a sum of one value");
+test(() => checkSum("calc(sin(90deg) * 1px)", 1), "Q95 calc(sin(90deg) * 1px) is a sum of one value");
 test(() => assert_throws_dom('SyntaxError', () => CSSNumericValue.parse('calc(round(1em, 1px) + 2px)')), 'Q95 numeric parse rejects a residual newer function');
 </script>
