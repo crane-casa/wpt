@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A number of Arabic, Persian or Latin digits runs from left to right, in a font with rules for joined letters and in one without</title>
+<link rel="help" href="https://www.unicode.org/reports/tr9/#W2">
+<link rel="match" href="sel667-arabic-numbers-ref.html">
+<meta name="fuzzy" content="maxDifference=0-96; totalPixels=0-1000">
+<style>
+@font-face { font-family: joins; src: url(/fonts/noto/NotoNaskhArabic-regular.woff2); }
+body { font: 30px/44px joins; }
+.plain { font-family: sans-serif; }
+p { margin: 0; }
+</style>
+<p>١٢٣</p>
+<p dir="rtl">سنة ١٢٣</p>
+<p dir="rtl">۱۲۳ و ۴۵۶</p>
+<p dir="rtl">ثمن ١٢٫٥ و ١٬٢٣٤</p>
+<p dir="rtl">يوم ٣١/١٢/٢٠٢٦</p>
+<p dir="rtl">سنة 123 و 456</p>
+<p class="plain">١٢٣</p>
+<p class="plain" dir="rtl">سنة ١٢٣ و ۴۵۶</p>
+<p class="plain" dir="rtl">يوم ٣١/١٢/٢٠٢٦ و 45.6</p>

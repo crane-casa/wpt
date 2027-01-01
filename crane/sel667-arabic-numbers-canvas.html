@@ -1,0 +1,22 @@
+<!doctype html>
+<html class="reftest-wait">
+<meta charset="utf-8">
+<title>A number of Arabic or Persian digits on a canvas runs from left to right, in a font with rules for joined letters and in one without</title>
+<link rel="help" href="https://www.unicode.org/reports/tr9/#W2">
+<link rel="match" href="sel667-arabic-numbers-canvas-ref.html">
+<meta name="fuzzy" content="maxDifference=0-96; totalPixels=0-400">
+<script src="/common/reftest-wait.js"></script>
+<style>
+@font-face { font-family: joins; src: url(/fonts/noto/NotoNaskhArabic-regular.woff2); }
+</style>
+<canvas width="600" height="300"></canvas>
+<script>
+const context = document.querySelector('canvas').getContext('2d');
+document.fonts.load('40px joins', '١').then(() => {
+  ['joins', 'sans-serif'].forEach((family, i) => {
+    context.font = `40px ${family}`;
+    ['١٢٣', '۱۲۳۴۵۶', '١٢٫٥'].forEach((number, j) => context.fillText(number, 10 + 300 * i, 60 + 80 * j));
+  });
+  takeScreenshot();
+});
+</script>
